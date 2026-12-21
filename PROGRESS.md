@@ -6,11 +6,12 @@
 
 ## Status
 
-- **Stage:** Architecture & Design Exploration (no app code written yet)
+- **Stage:** Milestone 2a built (native UI polish, inline naming, setup, HUD, ripples, Palette — awaiting live feel-test before M2b)
 - **App Name:** **Lyre** *(working public name — see honest caveat below)*
 - **Target Audience:** Everyday Mac users eliminating repetitive tasks (zero-scripting, zero-jargon)
-- **Dev / Test Environment:** macOS 26.6.2 (`arm64`) — **Xcode 27.3**, **Swift 6.4.4**, SDK `MacOSX27.3.sdk` (`xcode-select` & first launch verified)
-- **Deployment Floor (proposed):** macOS 14.0+ (Sonoma)
+- **Dev / Test Environment:** macOS 26.6.2 (`arm64`) — **Xcode 27.3**, **Swift 6.4.4**, SDK `MacOSX27.3.sdk`
+- **Deployment Floor:** macOS 14.0+ (Sonoma)
+- **Branch:** `main` *(local rename complete; remote default switch & `origin/master` delete pending on GitHub)*
 
 ---
 
@@ -26,8 +27,8 @@
 | 2026-12-21 | **Pre-flight overlay guard (no silent skip)** | If a macro starts by opening an overlay (e.g., Raycast via `⌘Space`) and it is **already open**, abort before firing and prompt the user (*"Raycast is already open — close it and try again"* + optional **Run Anyway**). Never silently skip into an unknown sub-screen. |
 | 2026-12-21 | **Clipboard-safe typing only (`unicodeEvents`)** | Never touch the user's clipboard for `textBlock` replay in v1. Emit paced Unicode events (~5–12ms/char); translate `Return`/`Tab` into real `keyCode` events. |
 | 2026-12-21 | **Trigger UX vs. recorded keys** | Keys recorded *inside* a macro accept anything with zero blocking. Lyre's own **Palette trigger** is picked during onboarding (no hardcoded conflicting default) with safe presets; warn on Lyre duplicates, known macOS system chords, and target-app menu shortcuts. Stop/Kill switch: `double-Esc`, `⌃⌥⌘.`, or HUD Stop button. |
-| 2026-12-21 | **Living Mimic concrete visual defaults** | Warm stone-paper / ink-charcoal neutrals + **iridescent lyre teal-emerald** accent (amber = pause/password guard, vermilion = stop/snag). Minimal geometric silhouette (`18×18pt` menu bar template). Subtle micro-sounds **off by default** (opt-in toggle previewed in onboarding). |
-| 2026-12-21 | **Progressive TCC onboarding** | Ask for **Accessibility** upfront on first Record. Ask for **Input Monitoring** *only* if Spike #1 proves macOS 26.6.2 requires it for capturing keys/shortcuts. Zero Screen Recording prompt in v1. |
+| 2026-12-21 | **Living Mimic concrete visual defaults** | Option B **geometric lyre-harp mark** (`18×18pt` monochrome template in menu bar, 3 pulsing strings in active states), native macOS translucency (`NSVisualEffectView`, `maskImage` on floating panels), flat hairline rows (no nested card soup), crisp `LyreKeycap` badges, restrained teal-emerald accent (amber = pause/password guard, vermilion = stop/snag). Optional sound cues **off by default** using built-in macOS `NSSound` or user-uploaded short clips (3 slots: `Captured`, `Finished`, `Snag / Stop`). |
+| 2026-12-21 | **1-permission TCC onboarding (macOS 26.6.2 verified)** | Grant **Accessibility** only (zero Input Monitoring prompt, zero Screen Recording prompt). Include a **1-click Relaunch Lyre** guard when `AXIsProcessTrusted() && !CGPreflightListenEventAccess()`. Re-check macOS 14/15 before public launch. |
 | 2026-12-21 | **Repo layout & source of truth** | All work lives in this repo (`lyrebird/`). `lyrebird.md` remains untouched as the original draft; track progress and architecture in separate markdown files. |
 
 ---
@@ -103,7 +104,7 @@ Key corrections and upgrades identified during discussion:
     3. **Raycast `"calc"` raced open animation:** `waitForOverlay` returned when `CGWindowList` appeared before `AXTextField` took focus. *Fix:* wait until overlay's `kAXFocusedUIElementAttribute` succeeds + `60ms` settle.
     4. **GitHub search bar recorded unlabeled `AXGroup` (`minScore = 22` matched random `AXGroup`!) & raced tab switch:** *Fix:* promote unlabeled `AXGroup` up to compact labeled parent control (`AXButton`), reject unlabeled non-interactive roles from Smart Lock, raise fallback `minScore` to `50`, and add smart **window-title change wait** between tab/page clicks.
     5. **Stray `com.lyre.app` attribution + false `failureCount`:** Dismiss Lyre popover when recording starts, ignore non-launcher keystrokes inside Lyre, and stop incrementing `failureCount` on safety pauses (`overlayAlreadyOpen`, `aborted`).
-  - **Known Smart Replay boundary logged:** Hover-revealed chrome (Zen **compact mode** auto-hidden sidebar) isn't triggered because Smart Replay skips cursor movement. Needs a lightweight `hover` step in Milestone 2.
+  - **Known Smart Replay boundary logged:** Hover-revealed chrome (Zen **compact mode** auto-hidden sidebar) isn't triggered because Smart Replay skips cursor movement. **v1 decision:** defer cursor-movement/hover-reveal replay to avoid window-resize fragility and display a plain-language warning instead.
 - [x] **Last open TCC question CLOSED on macOS 26.6.2 (`Lyre.app` standalone bundle):**
   - Confirmed empirically: with **Accessibility = ON** and **Input Monitoring = OFF** (never granted, never prompted), `.defaultTap` captured global clicks, `⌘Space`, Raycast typing, Zen typing, Discord keys, `double-Esc`, and `⌃⌥⌘.` cleanly!
   - **Consumer onboarding win:** Lyre v1 needs **1 single permission (Accessibility)** — zero Input Monitoring prompt, zero Screen Recording prompt! *(Verify on macOS 14/15 before public launch.)*
@@ -119,27 +120,32 @@ Key corrections and upgrades identified during discussion:
 
 ---
 
-- [x] **Milestone 2a Built — Living Mimic Identity, HUD, Ripples, Palette & 1-Permission Onboarding:**
+- [x] **Milestone 2a Built — Living Mimic Identity, HUD, Ripples, Palette & 1-Permission Onboarding (19/19 tests passing):**
   - **Mid-session TCC relaunch catch:** Confirmed on macOS 26.6.2 that toggling Accessibility while Lyre is already running flips `AXIsProcessTrusted()` to `true` immediately, leaving `CGPreflightListenEventAccess()` stale at `false` until relaunch (breaking `double-Esc`/`⌃⌥⌘.`). Onboarding & popover now detect `AX && !ListenEvent` and surface a **1-click Relaunch Lyre** action; obsolete `Input Monitoring` row removed.
-  - **Mascot & Surfaces:** Option B geometric lyre-harp mark (`18×18pt` monochrome template in menu bar + reactive Idle/Watching/Replaying/Paused/Snag SwiftUI view), translucent vibrancy (`NSVisualEffectView`) tinted with warm stone-paper (light) / ink-charcoal (dark), teal-emerald / amber / vermilion semantic tokens.
+  - **Mascot & Surfaces:** Option B geometric lyre-harp mark (`18×18pt` monochrome template in menu bar + reactive Idle/Watching/Replaying/Paused/Snag SwiftUI view) with teal-emerald / amber / vermilion semantic tokens.
   - **Audio cues (off by default):** Built-in macOS `NSSound` choices + custom file upload (`.wav`/`.aiff`/`.caf`/`.mp3`/`.m4a`, copied to `~/Library/Application Support/Lyre/sounds/`, >3s duration warning) across 3 slots (`Captured`, `Finished`, `Snag / Stop`).
   - **Surfaces added:** 1-Permission Guided Onboarding (Accessibility + relaunch guard + Palette shortcut picker with presets `⌃⌥Space`/`⌥⇧Space`/`⌃⇧Space`/custom/Skip + sounds + hover-only warning), draggable non-activating Floating Recording HUD (live app chain, Pause/Resume, Undo, explicit **Stop**), click-through Live Semantic Ripples, Spotlight-style App-Action Palette (active-app locked moves first, keyboard nav), and upgraded Menu Bar Popover.
   - **Recorder bug fixed:** Drag replacement now matches the originating click UUID instead of blindly popping the last `.click` entry.
+- [x] **M2a Native UI Polish, Inline Naming & Repo Prep (19/19 tests passing):**
+  - Removed nested rounded borders & card soup: kept native `MenuBarExtra(.window)` chrome (no inner frame), switched `Lyre Setup` to a standard titled macOS window (`styleMask: [.titled, .closable]`, fixing traffic-light overlap) with flat hairline-divided rows on a unified translucent background, and added `MaskedPanelFactory` (`NSVisualEffectView.maskImage` + `invalidateShadow()`) so floating HUD & Palette have clean rounded shadows with no rectangular ghost box.
+  - Added `LyreKeycap` styling and **inline move renaming** (`renameMacro(id:to:)` + pencil button on every saved move row, `↵` saves, `Esc` cancels).
+  - Updated `Lyre/scripts/build-app.sh` to build first, stop any running `Lyre` instance, replace/ad-hoc-sign `build/Lyre.app`, and relaunch automatically.
+  - Sanitized repo (no personal/system data, trimmed narration comments), added `.gitignore` (excluding `.env`, build outputs, spike binaries, logs), added placeholder `README.md` and `Lyre/README.md` (no emojis).
 
 ---
 
 ## Next Step — Test M2a, Then Build Milestone 2b
 
-1. Relaunch `Lyre/build/Lyre.app` and test: fresh Discord soundboard 3-click replay, Onboarding/Relaunch flow, Floating HUD + Live Ripples, Palette shortcut & search, custom audio upload, and hover-only warning dismissal.
-2. **Build Milestone 2b:** Step Editor Timeline (rename, delete, reorder, per-step delay & timing mode, hotkey binding with conflict warnings, Lock-to-App toggle, Window Title Safety Guard), **1-click Re-target (Self-Heal)**, **Silent Mode live probe** (*"Did that work?"*), Dry-Run Ghost Choreography, and dedicated Pre-flight Overlay Alert panel.
+1. Test the rebuilt `Lyre/build/Lyre.app`: native popover + inline move naming, Setup window titlebar, rounded HUD/Palette masks, Palette shortcut & search, custom audio upload, fresh Discord soundboard 3-click replay, and hover-only warning dismissal.
+2. **Build Milestone 2b:** Step Editor Timeline (delete, reorder, per-step delay & timing mode, hotkey binding with conflict warnings, Lock-to-App toggle, Window Title Safety Guard), **1-click Re-target (Self-Heal)**, **Silent Mode live probe** (*"Did that work?"*), Dry-Run Ghost Choreography, and dedicated Pre-flight Overlay Alert panel.
 
 ---
 
-## Open Decisions to Revisit After Spikes
+## Open Decisions to Revisit
 
-- **Mid-flow obstacle behavior:** Spike testing will reveal whether pre-flight overlay abort should also cover mid-flow surprises (e.g., an unrelated dialog/overlay popping up on step 4) or pause with **Resume / Stop**.
+- **Mid-flow obstacle behavior:** Decide whether pre-flight overlay abort should also cover mid-flow surprises (e.g., an unrelated dialog/overlay popping up on step 4) or pause with **Resume / Stop**.
 - **Long text typing speed:** Measure real-world `unicodeEvents` speed/reliability for longer strings (100–500+ chars) across Raycast, Zen, and Discord without touching the clipboard.
-- **Stop/Kill-switch ergonomics:** Confirm `double-Esc` + `⌃⌥⌘.` feels natural during real Raycast recording.
+- **Stop/Kill-switch ergonomics:** Confirm `double-Esc` + `⌃⌥⌘.` feels natural during real Raycast recording alongside the HUD Stop button.
 - **Final branding check before public launch:** Re-evaluate `"Lyre"` homophone (`"liar"`) and domain availability before spending on branding/signing identity.
 
 ---
@@ -147,8 +153,8 @@ Key corrections and upgrades identified during discussion:
 ## Honest Risk Watchlist
 
 - **Name collision / homophone:** `"Lyre"` sounds like `"Liar"` aloud and is a common word (domain/SEO/App Store search). Confirm comfort with this before branding/domain spend.
-- **Consumer TCC friction:** Requiring both Accessibility *and* Input Monitoring (if needed for keystroke recording) is the single biggest v1 drop-off risk. Verify whether an active `.defaultTap` vs. passive `.listenOnly` avoids one prompt on macOS 26.6.2.
-- **Synthetic `⌘Space` flakiness:** macOS/Raycast/WindowServer sometimes treats synthetic system hotkeys differently depending on `CGEventSource` state or Secure Input. Must be tested in Spike #1 before building full UI.
+- **Ad-hoc signing resets Accessibility on rebuild:** Until signed with a local self-signed dev cert or Apple Developer ID, every rebuild generates a new CDHash and requires re-toggling Accessibility.
+- **macOS 14/15 TCC parity:** `.defaultTap` without Input Monitoring is verified on macOS 26.6.2; still re-verify on macOS 14/15 before public launch.
 - **Electron/Web AX lag:** `AXManualAccessibility` can lag 100ms–1s+ and degrade scrolling performance in Discord/VS Code/browsers if left enabled permanently.
-- **Code signing & notarization:** Unsigned local dev builds work for testing, but public consumer release requires Apple Developer ID + notarization + Sparkle.
-- **Liquid Glass / macOS 26 styling vs. macOS 14/15:** Keep custom surfaces cleanly adaptive so visuals look sharp on macOS 26 without breaking or looking broken on macOS 14/15.
+- **Code signing & notarization:** Public consumer release requires Apple Developer ID + notarization + Sparkle.
+- **Liquid Glass / macOS 26 styling vs. macOS 14/15:** Keep custom surfaces cleanly adaptive so visuals look sharp on macOS 26 without breaking on macOS 14/15.

@@ -1,6 +1,6 @@
 # Lyre — v1 Architecture Exploration
 
-> **Living document.** Captures the technical design, tradeoffs, and pre-code spikes for **Lyre v1** before writing app code. Original brainstorm preserved untouched in [lyrebird.md](./lyrebird.md). Track decisions in [PROGRESS.md](./PROGRESS.md).
+> **Living document.** Captures the technical design, tradeoffs, and empirical spike findings for **Lyre v1**. Original brainstorm preserved untouched in [lyrebird.md](./lyrebird.md). Track decisions and milestone status in [PROGRESS.md](./PROGRESS.md).
 
 ---
 
@@ -304,12 +304,12 @@ Stored locally under `~/Library/Application Support/Lyre/macros/<uuid>.json` (at
 
 ---
 
-## 8. Brand & UI Architecture ("Living Mimic" — Option B)
+## 8. Brand & UI Architecture ("Living Mimic" — Option B Geometric Lyre)
 
-### Anti-Cringe Guardrails
-- **Geometric, timeless silhouette** — works crisply as an `18×18pt` monochrome template glyph in the menu bar and blooms into subtle iridescent feather accents in the HUD, Palette, and Onboarding.
-- **Reactive micro-states:** Idle (calm perched) · Watching (subtle tilt + breathing ring) · Replaying (plume sweep) · Paused/Password Guard (wings tucked, amber shield) · Stopped/Snag (brief ruffle, calm recovery).
-- **Brief, warm, zero-jargon copy** (max ~7 words per status line):
+### Native-First Guardrails
+- **Geometric lyre-harp mark (`LyreMascot.swift`)** — symmetrical curved frame, yoke, and 3 strings rendered as an `18×18pt` monochrome template `NSImage` in the menu bar and as a reactive SwiftUI `Canvas` in UI surfaces.
+- **Reactive states:** Idle (calm middle string accent) · Watching (breathing teal ring + gently swaying strings) · Replaying (left-to-right string shimmer) · Paused/Password Guard (amber dot + dimmed strings) · Stopped/Snag (vermilion offset ruffle).
+- **Brief, plain, zero-jargon copy** (max ~7 words per status line):
   - *Tier 1 AX* → **Smart Lock**
   - *Tier 3 Relative* → **Pinned Spot**
   - *Background Mode* → **Silent Mode**
@@ -317,16 +317,17 @@ Stored locally under `~/Library/Application Support/Lyre/macros/<uuid>.json` (at
   - *Saved:* `"4 moves learned."`
   - *Failure:* `"Couldn't spot 'Export' — click it once."`
   - *Not:* `"AXUIElementCopyAttributeValue failed (-25200)."`
-- **Locked Visual Palette:** Warm stone-paper (light) and ink-charcoal (dark) neutrals — never flat `#000`/`#FFF`. Primary accent: **iridescent lyre teal-emerald** (avoids cliché AI purple/blue). Semantic states: **warm amber** (paused / password guard), **crisp vermilion** (stop / snag).
-- **Optional Acoustic Signature:** Subtle, muted tap/shutter ticks on capture and replay — **off by default** (opt-in toggle previewed in onboarding so first-time users are never startled by unexpected sounds).
+- **Surface & Visual Tokens (`LyreTheme.swift`):** Native macOS translucency (`NSVisualEffectView`), restrained teal-emerald accent strictly on active states/CTAs, amber (pause/password guard/warnings), vermilion (stop/snag). Avoid nested card soup and bubbly pills: use flat full-width hairline `Divider()`s and crisp hairline `LyreKeycap` badges.
+- **Floating panel masking (`MaskedPanelFactory`):** Borderless `NSPanel`s (HUD and Palette) mask the AppKit `NSVisualEffectView` itself via `maskImage` + `layer.cornerRadius` + `invalidateShadow()` so WindowServer shapes both vibrancy and shadow with no rectangular ghost corners.
+- **Optional Audio Cues (`SoundManager.swift`):** Off by default across 3 slots (`Captured`, `Finished`, `Snag / Stop`). Supports built-in macOS `NSSound` choices plus user-uploaded audio files (`.wav`/`.aiff`/`.caf`/`.mp3`/`.m4a`, copied into `~/Library/Application Support/Lyre/sounds/`, warns if clip > 3s).
 
-### v1 Surface Inventory (Minimal, High-Craft)
-1. **Menu Bar Mascot + Compact Popover:** Record button, Palette shortcut badge, recent moves, quick status.
-2. **Floating Recording HUD:** Tiny non-stealing pill showing mascot state, app-transition chips (`Zen → Raycast`), step count, Pause, Undo Last, Stop.
-3. **Live Semantic Ripples + Ghost Dry-Run Choreography:** Pulsing numbered markers with micro-labels (`Smart Lock: "Export"`) during recording, and translucent preview path sweeps during Dry-Run (no real clicks!).
-4. **App-Action Palette:** One hotkey → instant searchable list of moves for the active app (plus global flows).
-5. **Step Editor Window:** Clean visual card timeline, 1-click **Re-target** button, Silent Mode probe toggle, hotkey recorder, window safety guard.
-6. **Interactive Onboarding:** Friendly 2-minute walkthrough teaching Permissions + 1 quick "record your first click" demo.
+### v1 Surface Inventory
+1. **Menu Bar Popover (`PopoverView.swift` — M2a):** Native `MenuBarExtra(.window)` chrome (no inner frame), Record CTA, Palette shortcut keycap, inline move renaming (`renameMacro(id:to:)`), Smart/Recorded timing toggle, delete, inline 2-click Clear All, Setup & Sounds link, dismissible hover-only UI tip.
+2. **Floating Recording HUD (`RecordingHUD.swift` — M2a):** Draggable non-activating masked pill showing mascot state, step count, live app chain, Pause/Resume, Undo, and explicit **Stop** button.
+3. **Live Semantic Ripples (`RippleOverlay.swift` — M2a):** Click-through per-display overlay converting Quartz `(x, y)` to AppKit coordinates to render pulsing numbered rings + semantic labels during recording.
+4. **App-Action Palette (`PalettePanel.swift` — M2a):** Spotlight-style masked `NSPanel` launched by the user's chosen global Carbon hotkey; ranks active-app locked moves first, then System Flows, with keyboard nav (`↑↓`, `↵`, `Esc`).
+5. **1-Permission Setup & Sounds Window (`OnboardingWindow.swift` — M2a):** Standard titled macOS window (`[.titled, .closable]`, zero traffic-light overlap) with flat divider-separated sections: live Accessibility check + **1-click Relaunch Lyre** guard, Palette shortcut picker (`⌃⌥Space` / `⌥⇧Space` / `⌃⇧Space` / custom / Skip) with conflict checks, sound cue pickers/upload, and hover-only tip.
+6. **Step Editor + Dry-Run Ghost Choreography + Pre-flight Alert Panel (M2b — next):** Card timeline, 1-click **Re-target** (Self-Heal), Silent Mode live probe, Window Title Safety Guard, hotkey recorder, zero-click beacon preview, and dedicated overlay-already-open alert panel.
 
 ---
 
@@ -369,21 +370,29 @@ Stored locally under `~/Library/Application Support/Lyre/macros/<uuid>.json` (at
 | Discord deep AX (`maxDepth=60`) | **Pass:** Baseline **`2,139` nodes (`212ms`, `maxDepth=33`)**, interactive controls sit at depth **`17–32`** (`252` buttons, `5` checkboxes). With `AXManualAccessibility=true`: **`2,496` nodes (`224ms`, `310` buttons, `8` checkboxes)**; reset to `false` succeeded. | Set resolver max depth to **>= 60** (`2,500+` nodes in ~220ms off-main-thread). |
 | Discord `AXCheckBox "Mute"` / labels | `title=nil`, label in **`desc="Mute"`**, **`value=""` (empty string!)**, `id=nil`, `pathTail=AXGroup>AXGroup>AXGroup>AXCheckBox`. | Match `title ?? description`; enable `ensureOn`/`ensureOff` **only** when `kAXValueAttribute` parses as bool/int. |
 
-### All 4 Pre-Code Technical Spikes Retired
-One deferred check remains once `Lyre.app` exists as its own standalone bundle: verify `.defaultTap` key capture with **Accessibility = ON, Input Monitoring = OFF**.
+### All 4 Pre-Code Technical Spikes & Standalone TCC Check Complete
+Standalone `Lyre.app` (`com.lyre.app`) verified on macOS 26.6.2: `.defaultTap` captures global clicks, shortcuts, and typed text with **Accessibility = ON, Input Monitoring = OFF** (relaunch required once if Accessibility is toggled mid-session). Re-verify on macOS 14/15 before public launch.
 
 ---
 
-## 10. Proposed Repository Structure (When We Start Coding)
+## 10. Current Repository Structure
 
 ```text
 lyrebird/
+├── README.md              # Parent repo placeholder README
 ├── lyrebird.md            # Original brainstorm (untouched)
 ├── PROGRESS.md            # Decision log, status, open questions
 ├── ARCHITECTURE.md        # This living v1 blueprint
-├── Spikes/                # Throwaway macOS 26.6.2 feasibility probes (later)
-└── Lyre/                  # Native SwiftUI + AppKit app (later)
-    ├── LyreApp/           # Menu bar, HUD, Palette, Editor, Onboarding, Mascot
-    └── Packages/
-        └── LyreCore/      # Pure engines: Schema, Store, Recorder, Resolver, Playback, Safety, Hotkeys
+├── .gitignore             # Ignores .env, builds, spike binaries, logs
+├── Spikes/                # Standalone macOS 26.6.2 feasibility probes
+└── Lyre/                  # SwiftPM package (macOS 14.0+, Swift 6)
+    ├── README.md
+    ├── Package.swift
+    ├── scripts/
+    │   └── build-app.sh   # Build, stop old instance, ad-hoc sign, relaunch
+    ├── Sources/
+    │   ├── LyreCore/      # Hotkeys, Models, Playback, Recording, Safety, Storage, Targeting
+    │   └── LyreApp/       # Audio, Design, State, UI, LyreApp.swift
+    └── Tests/
+        └── LyreCoreTests/ # Unit tests (19/19 passing)
 ```
