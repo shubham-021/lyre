@@ -1,0 +1,43 @@
+# macOS
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+.AppleDouble
+
+# Environment & Signing Secrets
+.env
+.env.*
+!.env.example
+*.p12
+*.cer
+*.key
+*.pem
+*.mobileprovision
+*.provisionprofile
+
+# SwiftPM / Xcode / Build Artifacts
+.build/
+build/
+DerivedData/
+*.app/
+*.dSYM/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.xcuserstate
+*.swiftpm/
+*.o
+*.a
+*.dylib
+*.ipa
+
+# Spike Binaries & Local Diagnostic Logs
+Spikes/Spike1/spike1
+Spikes/Spike2/spike2
+Spikes/Spike4/spike4
+*.log
+*.sample.txt
+
+# Local User Data / Backups
+*.lyremacro

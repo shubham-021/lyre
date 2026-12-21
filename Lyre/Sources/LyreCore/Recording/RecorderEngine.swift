@@ -1,0 +1,357 @@
+import AppKit
+import ApplicationServices
+import Carbon
+import CoreGraphics
+import Foundation
+
+public enum RecorderState: Sendable, Equatable {
+    case idle
+    case recording
+    case paused
+}
+
+/// Captures pointer & keyboard events via `CGEventTap` and performs all AX inspection OFF the tap thread.
+public final class RecorderEngine: @unchecked Sendable {
+    public var onLiveEvent: (@Sendable (MacroStep?, Int, Bool) -> Void)?
+    /// Parameter is `true` when stopped via `double-Esc` so the leaked first `Esc` is trimmed.
+    public var onStopShortcut: (@Sendable (Bool) -> Void)?
+
+    private let resolver = TargetResolver()
+    private let coalescer = EventCoalescer()
+    private let workerQueue = DispatchQueue(label: "com.lyre.recorder.ax-worker", qos: .userInteractive)
+    private let stateLock = NSLock()
+
+    private var tap: CFMachPort?
+    private var runLoop: CFRunLoop?
+    private var thread: Thread?
+    private var state: RecorderState = .idle
+    private var rawEvents: [RecordedRawEvent] = []
+    private var activeDragStart: (point: CGPoint, time: TimeInterval, button: MouseButtonType, target: TargetFingerprint?)?
+    private var lastEscTime: TimeInterval?
+
+    public init() {}
+
+    public var currentState: RecorderState {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return state
+    }
+
+    public func start() -> Bool {
+        stopAndBuildSteps()
+
+        stateLock.lock()
+        rawEvents = []
+        activeDragStart = nil
+        lastEscTime = nil
+        state = .recording
+        stateLock.unlock()
+
+        let ready = DispatchSemaphore(value: 0)
+        final class StartBox: @unchecked Sendable { var ok = false }
+        let okBox = StartBox()
+
+        let t = Thread { [weak self] in
+            guard let self else {
+                ready.signal()
+                return
+            }
+            pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+
+            let mask: CGEventMask =
+                (1 << CGEventType.leftMouseDown.rawValue) |
+                (1 << CGEventType.leftMouseUp.rawValue) |
+                (1 << CGEventType.leftMouseDragged.rawValue) |
+                (1 << CGEventType.rightMouseDown.rawValue) |
+                (1 << CGEventType.otherMouseDown.rawValue) |
+                (1 << CGEventType.scrollWheel.rawValue) |
+                (1 << CGEventType.keyDown.rawValue)
+
+            let refcon = Unmanaged.passUnretained(self).toOpaque()
+            let cb: CGEventTapCallBack = { _, type, event, refcon in
+                guard let refcon else { return Unmanaged.passUnretained(event) }
+                let engine = Unmanaged<RecorderEngine>.fromOpaque(refcon).takeUnretainedValue()
+                return engine.handleTapEvent(type: type, event: event)
+            }
+
+            guard let tap = CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: .defaultTap,
+                eventsOfInterest: mask,
+                callback: cb,
+                userInfo: refcon
+            ) else {
+                ready.signal()
+                return
+            }
+
+            let rl = CFRunLoopGetCurrent()
+            let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+            CFRunLoopAddSource(rl, src, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+
+            self.stateLock.lock()
+            self.tap = tap
+            self.runLoop = rl
+            self.stateLock.unlock()
+
+            okBox.ok = true
+            ready.signal()
+
+            CFRunLoopRun()
+
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFRunLoopRemoveSource(rl, src, .commonModes)
+            self.stateLock.lock()
+            self.tap = nil
+            self.runLoop = nil
+            self.stateLock.unlock()
+        }
+        t.name = "com.lyre.recorder-tap"
+        self.thread = t
+        t.start()
+        ready.wait()
+        return okBox.ok
+    }
+
+    public func setPaused(_ paused: Bool) {
+        stateLock.lock()
+        if state != .idle {
+            state = paused ? .paused : .recording
+        }
+        stateLock.unlock()
+    }
+
+    public func undoLastStep() {
+        stateLock.lock()
+        if !rawEvents.isEmpty { rawEvents.removeLast() }
+        let count = rawEvents.count
+        let lastStep = coalescer.coalesce(rawEvents).last
+        stateLock.unlock()
+        onLiveEvent?(lastStep, count, IsSecureEventInputEnabled())
+    }
+
+    @discardableResult
+    public func stopAndBuildSteps(trimTrailingEscape: Bool = false) -> [MacroStep] {
+        stateLock.lock()
+        let activeTap = tap
+        let rl = runLoop
+        state = .idle
+        stateLock.unlock()
+
+        // Disable tap before stopping its runloop so events aren't blocked during teardown.
+        if let activeTap { CGEvent.tapEnable(tap: activeTap, enable: false) }
+        if let rl { CFRunLoopStop(rl) }
+        workerQueue.sync {}
+
+        stateLock.lock()
+        var snapshot = rawEvents
+        rawEvents = []
+        activeDragStart = nil
+        stateLock.unlock()
+
+        if trimTrailingEscape {
+            snapshot = RecorderEngine.trimTrailingEsc(from: snapshot)
+        }
+        return coalescer.coalesce(snapshot)
+    }
+
+    /// Removes the leaked 1st `Esc` event that preceded a `double-Esc` stop chord.
+    public static func trimTrailingEsc(from events: [RecordedRawEvent]) -> [RecordedRawEvent] {
+        var copy = events
+        if let last = copy.last,
+           case .keyDown(_, let kc, let mods, _, _, _, _, _) = last,
+           kc == 53 && mods.isEmpty {
+            copy.removeLast()
+        }
+        return copy
+    }
+
+    // MARK: - Tap Callback (NO AX CALLS HERE!)
+
+    private func handleTapEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            stateLock.lock()
+            let t = tap
+            stateLock.unlock()
+            if let t { CGEvent.tapEnable(tap: t, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+
+        if event.getIntegerValueField(.eventSourceUserData) == LyreConstants.syntheticEventTag {
+            return Unmanaged.passUnretained(event)
+        }
+
+        let current = currentState
+        guard current == .recording else { return Unmanaged.passUnretained(event) }
+
+        let now = CFAbsoluteTimeGetCurrent()
+
+        switch type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            let point = event.location
+            let clickCount = Int(event.getIntegerValueField(.mouseEventClickState))
+            let mods = KeyModifier.from(cgFlags: event.flags)
+            let button: MouseButtonType = type == .rightMouseDown ? .right : (type == .otherMouseDown ? .middle : .left)
+
+            // All AX hit-testing runs off the tap thread to avoid `-25204` and callback timeouts.
+            workerQueue.async { [weak self] in
+                guard let self else { return }
+                guard let target = self.resolver.captureFingerprint(at: point) else { return }
+                if target.bundleID == Bundle.main.bundleIdentifier { return }
+
+                if button == .left {
+                    self.stateLock.lock()
+                    self.activeDragStart = (point, now, button, target)
+                    self.stateLock.unlock()
+                }
+                self.appendRaw(.click(
+                    timestamp: now,
+                    button: button,
+                    clickCount: max(clickCount, 1),
+                    modifiers: mods,
+                    target: target
+                ))
+            }
+
+        case .leftMouseDragged:
+            break
+
+        case .leftMouseUp:
+            let upPoint = event.location
+            workerQueue.async { [weak self] in
+                guard let self else { return }
+                self.stateLock.lock()
+                let dragStart = self.activeDragStart
+                self.activeDragStart = nil
+                self.stateLock.unlock()
+
+                guard let start = dragStart, let fromTarget = start.target else { return }
+                let dist = hypot(upPoint.x - start.point.x, upPoint.y - start.point.y)
+                if dist >= 18.0, let toTarget = self.resolver.captureFingerprint(at: upPoint) {
+                    let durationMs = max(Int((now - start.time) * 1000), 100)
+                    self.stateLock.lock()
+                    if let last = self.rawEvents.last, case .click = last {
+                        self.rawEvents.removeLast()
+                    }
+                    self.stateLock.unlock()
+                    self.appendRaw(.drag(
+                        timestamp: now,
+                        button: start.button,
+                        from: fromTarget,
+                        to: toTarget,
+                        durationMs: durationMs
+                    ))
+                }
+            }
+
+        case .scrollWheel:
+            let dx = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)
+            let dy = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
+            if abs(dx) > 0.1 || abs(dy) > 0.1 {
+                let pt = event.location
+                workerQueue.async { [weak self] in
+                    guard let self else { return }
+                    let target = self.resolver.captureFingerprint(at: pt)
+                    if target?.bundleID == Bundle.main.bundleIdentifier { return }
+                    self.appendRaw(.scroll(timestamp: now, deltaX: dx, deltaY: dy, target: target))
+                }
+            }
+
+        case .keyDown:
+            let kc = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            let mods = KeyModifier.from(cgFlags: event.flags)
+            let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            let isSecure = IsSecureEventInputEnabled()
+
+            if !isRepeat && kc == 47 && Set(mods) == [.control, .option, .command] {
+                DispatchQueue.main.async { [weak self] in self?.onStopShortcut?(false) }
+                return nil
+            }
+            if !isRepeat && kc == 53 && mods.isEmpty {
+                let isDouble: Bool = {
+                    stateLock.lock()
+                    defer { stateLock.unlock() }
+                    if let prev = lastEscTime, now - prev <= 0.45 {
+                        lastEscTime = nil
+                        return true
+                    }
+                    lastEscTime = now
+                    return false
+                }()
+                if isDouble {
+                    DispatchQueue.main.async { [weak self] in self?.onStopShortcut?(true) }
+                    return nil
+                }
+            }
+
+            var length = 0
+            var buffer = [UniChar](repeating: 0, count: 16)
+            event.keyboardGetUnicodeString(maxStringLength: buffer.count, actualStringLength: &length, unicodeString: &buffer)
+            let chars: String? = length > 0 ? String(utf16CodeUnits: buffer, count: length) : nil
+
+            // Off-tap focused AX query prevents `-25204` returned when called inside CGEventTap callbacks.
+            workerQueue.async { [weak self] in
+                guard let self else { return }
+                let owner = self.attributeFocusedAppOffTap()
+                let isGlobalLauncher = kc == 49 && mods == [.command]
+                if owner?.bundleID == Bundle.main.bundleIdentifier && !isGlobalLauncher {
+                    return
+                }
+                self.appendRaw(.keyDown(
+                    timestamp: now,
+                    keyCode: kc,
+                    modifiers: mods,
+                    characters: chars,
+                    isAutorepeat: isRepeat,
+                    isSecureInput: isSecure,
+                    bundleID: owner?.bundleID,
+                    appName: owner?.appName
+                ), isSecure: isSecure)
+            }
+
+        default:
+            break
+        }
+
+        return Unmanaged.passUnretained(event)
+    }
+
+    private func appendRaw(_ event: RecordedRawEvent, isSecure: Bool = IsSecureEventInputEnabled()) {
+        stateLock.lock()
+        guard state == .recording else {
+            stateLock.unlock()
+            return
+        }
+        rawEvents.append(event)
+        let count = rawEvents.count
+        let lastStep = coalescer.coalesce(rawEvents).last
+        stateLock.unlock()
+        onLiveEvent?(lastStep, count, isSecure)
+    }
+
+    private func attributeFocusedAppOffTap() -> (bundleID: String, appName: String)? {
+        let sys = AXUIElementCreateSystemWide()
+        AXHelpers.setTimeout(sys, seconds: 0.35)
+        let (err, raw) = AXHelpers.copyAttribute(sys, kAXFocusedUIElementAttribute)
+        if err == .success, let raw {
+            let el = raw as! AXUIElement
+            var pid: pid_t = 0
+            if AXUIElementGetPid(el, &pid) == .success, pid != 0,
+               let app = NSRunningApplication(processIdentifier: pid),
+               let bid = app.bundleIdentifier {
+                return (bid, app.localizedName ?? bid)
+            }
+        }
+
+        if let overlay = AXHelpers.topVisibleKnownOverlay() {
+            return (overlay.bundleID, overlay.appName)
+        }
+
+        if let fm = NSWorkspace.shared.frontmostApplication, let bid = fm.bundleIdentifier {
+            return (bid, fm.localizedName ?? bid)
+        }
+        return nil
+    }
+}

@@ -1,0 +1,145 @@
+# Lyre — Progress & Exploration Tracker
+
+> Tracking decisions, changes from the original concept ([lyrebird.md](./lyrebird.md), left untouched as baseline), architecture exploration, and next steps.
+
+---
+
+## Status
+
+- **Stage:** Architecture & Design Exploration (no app code written yet)
+- **App Name:** **Lyre** *(working public name — see honest caveat below)*
+- **Target Audience:** Everyday Mac users eliminating repetitive tasks (zero-scripting, zero-jargon)
+- **Dev / Test Environment:** macOS 26.6.2 (`arm64`) — **Xcode 27.3**, **Swift 6.4.4**, SDK `MacOSX27.3.sdk` (`xcode-select` & first launch verified)
+- **Deployment Floor (proposed):** macOS 14.0+ (Sonoma)
+
+---
+
+## Locked Decisions
+
+| Date | Decision | Notes |
+| :--- | :--- | :--- |
+| 2026-12-21 | **Public v1 first, thorough testing cycle** | Ship a rock-solid, focused v1 and stress-test bugs before layering advanced features. |
+| 2026-12-21 | **App name set to `Lyre`** | Short 4-letter name replacing `Lyrebird` in new work. *(Caveat logged: spoken homophone with "liar" + common dictionary word for domain/SEO — revisit before public launch.)* |
+| 2026-12-21 | **Primary v1 workflows** | (1) Simple multi-click sequences (*click here → click here*), (2) Full cross-app / overlay flows (e.g., `⌘Space` → click Raycast search → type text → click result). |
+| 2026-12-21 | **Focused v1 scope (cut agreed)** | **In v1:** Tier 1 AX targeting + Tier 3 window-relative edge-anchored fallback, Smart Replay, single unified recorder, opt-in Silent Mode (background) with 1-click live test, Palette-first UX, Self-Heal re-target. **Deferred to v1.1+:** Tier 2 Vision/OCR template matching, Exact Replay (raw mouse trajectories). |
+| 2026-12-21 | **Brand Direction: Option B — "Living Mimic"** | Expressive minimal mascot in menu bar + warm, brief human copy + tactile UI + optional subtle sound ticks. Guardrail: sleek geometric craft, never cheesy/childish Clippy energy. |
+| 2026-12-21 | **Pre-flight overlay guard (no silent skip)** | If a macro starts by opening an overlay (e.g., Raycast via `⌘Space`) and it is **already open**, abort before firing and prompt the user (*"Raycast is already open — close it and try again"* + optional **Run Anyway**). Never silently skip into an unknown sub-screen. |
+| 2026-12-21 | **Clipboard-safe typing only (`unicodeEvents`)** | Never touch the user's clipboard for `textBlock` replay in v1. Emit paced Unicode events (~5–12ms/char); translate `Return`/`Tab` into real `keyCode` events. |
+| 2026-12-21 | **Trigger UX vs. recorded keys** | Keys recorded *inside* a macro accept anything with zero blocking. Lyre's own **Palette trigger** is picked during onboarding (no hardcoded conflicting default) with safe presets; warn on Lyre duplicates, known macOS system chords, and target-app menu shortcuts. Stop/Kill switch: `double-Esc`, `⌃⌥⌘.`, or HUD Stop button. |
+| 2026-12-21 | **Living Mimic concrete visual defaults** | Warm stone-paper / ink-charcoal neutrals + **iridescent lyre teal-emerald** accent (amber = pause/password guard, vermilion = stop/snag). Minimal geometric silhouette (`18×18pt` menu bar template). Subtle micro-sounds **off by default** (opt-in toggle previewed in onboarding). |
+| 2026-12-21 | **Progressive TCC onboarding** | Ask for **Accessibility** upfront on first Record. Ask for **Input Monitoring** *only* if Spike #1 proves macOS 26.6.2 requires it for capturing keys/shortcuts. Zero Screen Recording prompt in v1. |
+| 2026-12-21 | **Repo layout & source of truth** | All work lives in this repo (`lyrebird/`). `lyrebird.md` remains untouched as the original draft; track progress and architecture in separate markdown files. |
+
+---
+
+## Deltas vs. Original `lyrebird.md`
+
+Key corrections and upgrades identified during discussion:
+
+1. **Pull Tier 1 AX into v1** (original draft left Phase 1 as Tier 3 coordinates only, which breaks on reflows/sidebars).
+2. **Defer Tier 2 Vision/OCR & Exact Replay to v1.1+** to avoid Screen Recording prompts (and macOS periodic re-prompts), hover-state capture bugs, DPI/theme fragility, and bloated raw-path logs.
+3. **Never rely on `NSWorkspace.frontmostApplication` for event attribution** — floating non-activating `NSPanel` overlays like Raycast/Spotlight receive clicks and keys while the previous app stays "frontmost." Attribute via hit-tested PID and focused AX element PID.
+4. **Single `Esc` cannot stop recording** — users press `Esc` inside Raycast/Spotlight/dialogs. Use double-`Esc`, `⌃⌥⌘.`, or the HUD Stop button.
+5. **Fix TCC table assumptions** — verify exact Input Monitoring vs. Accessibility prompts on macOS 26.6.2 (and 14/15 semantics) via a tiny spike. Window titles use `kAXTitleAttribute` (zero Screen Recording needed).
+6. **Add mandatory `AXUIElementSetMessagingTimeout`** — synchronous AX IPC hangs on beachballing apps; never call AX on `@MainActor`.
+7. **Interrupt detection applies to Foreground only** — never pause Silent/Background runs when the user moves the mouse or types.
+8. **Hotkey conflict honesty** — macOS exposes no public API to inspect Raycast/Alfred/Discord global shortcuts; detect only Lyre macros, known macOS system shortcuts, and target-app menu shortcuts.
+9. **Kill engineering jargon in UI** — map Tier 1 → *Smart Lock*, Tier 3 → *Pinned Spot*, Background → *Silent Mode*, Checkpoint → *Pause for me*.
+10. **Add 1-click "Re-target this step" (Self-Heal)** + **Menu bar path capture** + **idempotent checkbox states** + **window-title safety guards** into Schema v1.
+
+---
+
+## What We've Done So Far
+
+- [x] Read and audited [lyrebird.md](./lyrebird.md) for macOS engineering traps, roadmap weaknesses, and consumer product gaps.
+- [x] Locked v1 scope, primary workflows, app name (`Lyre`), and visual/brand direction (`Living Mimic`).
+- [x] Locked overlay pre-flight guard, clipboard-free Unicode typing, onboarding-picked Palette trigger, concrete visual palette/sound defaults, and progressive TCC strategy.
+- [x] Verified local environment (`macOS 26.6.2`, `arm64`, Swift 6.2 via CommandLineTools — no Xcode installed yet).
+- [x] Created `PROGRESS.md` (this file) and [ARCHITECTURE.md](./ARCHITECTURE.md) as living v1 blueprint documents without modifying `lyrebird.md`.
+- [x] **Spike 1 run on macOS 26.6.2 (terminal host: `AX=true`, `ListenEvent=true`, `PostEvent=true`, `ScreenCapture=false`).** Results logged in [ARCHITECTURE.md](./ARCHITECTURE.md#9-pre-code-technical-spikes--empirical-results).
+  - **Proven:** `kAXTitleAttribute` reads Zen & Discord window titles with **zero Screen Recording** (`cgName=nil`).
+  - **Proven:** `frontmostApplication` stays on the host terminal even when Raycast is open, clicked, and receiving keystrokes — hit-test PID + focused AX PID is mandatory.
+  - **Proven:** Raycast closed (`AXWindows=0`, `CG=0`) vs. open (`AXSystemDialog "Main Window"`, `layer=8`, `750x64` compact bar).
+  - **Proven:** Synthetic `⌘Space` (`source=hid`, `location=hid`) opened Raycast in **102ms**; pre-flight abort worked; synthetic `Esc` closed it cleanly.
+  - **Proven:** Unicode typing delivered **20/20 chars in 251ms** at `8ms`/char, clipboard untouched; `Tab` fired as real `keyCode 48` (triggered Raycast AI).
+  - **4 new bugs caught:** (1) System-wide `kAXFocusedUIElementAttribute` returned `-25204` on **every keystroke** of `"hi from raycast"` in both `.defaultTap` and `.listenOnly` (when opened via `⌘Space` without clicking) and intermittently in the host terminal — clicking Raycast first made it succeed, so we must query outside the tap callback, query overlay `AXUIElement` directly, and track visible `layer > 0` overlays via `CGWindowList`; (2) Finder's Desktop appears as `AXScrollArea` in `AXWindows`; (3) held keys emit `autorepeat` bursts (`kc=51` × 17 in 740ms) — check `keyboardEventAutorepeat` and fold Backspaces in `textBlock`; (4) Raycast grows downward from `750×64` to taller results — top-anchor overlay Pinned Spots!
+  - **Verified `.defaultTap` & `.listenOnly` cleanly:** Both succeeded with `timeouts=0, userDisabled=0` (`defaultTap`: 30 keys, 5 flags; `listenOnly`: 5 keys, 8 flags).
+  - **Still unverified:** Host terminal already had `ListenEvent=true` (Input Monitoring ON) — so *"does `.defaultTap` capture keys with Accessibility ON + Input Monitoring OFF?"* still needs a fresh binary/toggle check before locking onboarding copy.
+
+---
+
+- [x] **Spike 2+3 run on macOS 26.6.2 (terminal host).** Results logged in [ARCHITECTURE.md](./ARCHITECTURE.md#spike-23-results-macos-2662-arm64-terminal-host--completed-1-depth-check-open).
+  - **Mystery solved (`-25204`):** Off-tap `systemWide.focused` AND direct `raycastAppAX.focused` both worked **100%** (`AXTextField "Search for apps or commands…"`). `-25204` in Spike 1 came from querying `systemWide.focused` inside the `CGEventTap` callback itself. Always run AX resolution off the tap thread!
+  - **Zen (`app.zen-browser.zen`) `AXEnhancedUserInterface` quirk:** Setting `true` returned **`notImplemented(-25208)`** yet **immediately expanded** the tree from `6` nodes (`depth=3`) → `361` nodes (`depth=14`, `116` interactive, `355` `AXScrollToVisible`). Resetting to `false` also returned `-25208` yet **collapsed it back to `6` nodes** cleanly! Never trust the return code — verify tree size instead.
+  - **Discord (`com.hnc.Discord`) catch:** `maxDepth=14` cut off right at `AXWebArea` (`AXGroup:28` wrappers, `withID=0`), and `AXManualAccessibility=true` succeeded + reset cleanly to `false` (`AXPress: 3 → 8` at `t+2000ms`). Need a quick `maxDepth=60` follow-up inside Spike 4 to inspect real Discord buttons/channels.
+  - **Zero `AXIdentifier`s** in both Zen (`0/361`) and Discord (`0/34`) — confirms anchor/role/title/breadcrumb scoring is mandatory.
+  - **Gecko `AXPress` false-positive risk:** Zen advertises `AXPress` on `358/361` nodes (`AXScrollToVisible` on `355/361`) — never treat `actions.contains(kAXPressAction)` alone as proof of a real button or Silent Mode support.
+  - **Menu bar + Silent Mode proven:** 100% of menu items across Finder (`137`), Zen (`119`), Discord (`50`), and Raycast (`77`) exposed `AXPress` and shortcut metadata (`kAXMenuItemCmdChar`). `silent-press com.apple.finder --menu "File > New Finder Window"` opened a Finder window with **`focusStolen=false`**.
+  - **Silent Mode `--match` false-success proof (5/5 returned `.success`, only 2/5 worked):** Zen `AXButton "Create"` and a video `AXHeading` **worked** without stealing focus; Discord `AXCheckBox "Mute"`, Zen `AXComboBox "Search..."`, and Zen `AXGroup "Youtube"` **silently did nothing**. Proves our 1-click **"Test in Silent Mode"** human verdict flow is mandatory — never trust `AXError.success`! Also proves Discord's deep DOM *is* reachable past depth 14 (`findFirstMatchingElement` found `"Mute"` with no depth cap).
+
+---
+
+- [x] **Spike 4 run on macOS 26.6.2 (terminal host) — ALL 4 spikes complete!** Results logged in [ARCHITECTURE.md](./ARCHITECTURE.md#spike-4-results-macos-2662-arm64-terminal-host--completed).
+  - **Kill switch proven:** Dedicated high-priority thread caught **`double-Esc` (`202ms` apart → `59.67ms` abort)**, **`⌃⌥⌘.` (`82.80ms` abort)**, and survived a `500ms` simulated stall (`93.51ms` abort). *Production fix:* use **`.defaultTap`** on `SafetyMonitor` and swallow `⌃⌥⌘.` + the aborting 2nd `Esc` so chords don't echo/leak into apps (`^[[46;7u` / `^[^[`).
+  - **`eventSourceUserData` round-trip = PASS:** `sawTagged=1 sawUntagged=0` (`0x4C595245`).
+  - **Modifier-bleed guard = PASS:** `CGEventSource.flagsState(.hidSystemState)` tracked exact chord release transitions (`48ms` – `373ms`). Raise release-wait budget to **`600ms`**.
+  - **Discord deep AX (`maxDepth=60`) = PASS:** Real controls sit at depth **`17–32`** (not `<=14`!): baseline `2,139` nodes (`252` buttons, `5` checkboxes, `212ms`) → with `AXManualAccessibility=true`: `2,496` nodes (`310` buttons, `8` checkboxes, `224ms`).
+  - **2 new Electron catches:** (1) `AXCheckBox "Mute"` / `"Deafen"` return **empty string `""`** for `kAXValueAttribute` — enable `ensureOn`/`ensureOff` *only* when `kAXValueAttribute` parses as a real bool/int! (2) Almost all Discord buttons expose their label in **`kAXDescriptionAttribute`** with `title=nil` and `id=nil`.
+
+---
+
+- [x] **Milestone 1 Complete — `LyreCore` + minimal `LyreApp` + `build/Lyre.app` built and tested!**
+  - Scaffolded SwiftPM package at `Lyre/` (opens directly in Xcode 27.3 / Swift 6.4.4, targets **macOS 14.0+**).
+  - Implemented `LyreCore`: `MacroSchema` (Schema v1), `MacroStore` (atomic JSON + future-version guard + 1-click `retargetStep`), `TargetGeometry` (9-point edge anchors + top-edge overlay lock), `EventCoalescer` (unified clicks/keys, Backspace folding, `Tab`/`Return` kept discrete, `⌘Space` Raycast pre-flight hint, secure-input pause, Magic Bridge `suggestAppLock`), `AXHelpers` (`title ?? desc`, strict `AXValue` bool parsing, `AXWindow` filter, exact bundleID matching, menu bar paths/shortcuts, `-25208`-tolerant lazy AX wake-up), `TargetResolver` (depth `>=60`, anchor disambiguation, `AXScrollToVisible`, VoiceOver-safe flag reset with `100/200/400ms` settle), `SafetyMonitor` (dedicated RT thread, `.defaultTap` swallowing `⌃⌥⌘.` & 2nd `Esc`, `InputLedger` flush, Foreground-only user interrupts, `600ms` modifier-bleed guard), `RecorderEngine` (off-tap AX attribution), `PlaybackEngine` (pre-flight overlay abort guard, Unicode typing, Smart Waits, Silent Mode probe), and dynamic Carbon `HotkeyManager` + honest conflict checker.
+  - Built minimal `LyreApp` menu bar shell + `scripts/build-app.sh` producing ad-hoc-signed `Lyre/build/Lyre.app` (`LSUIElement=true`, `com.lyre.app`).
+  - **12/12 `LyreCoreTests` passing** (0 failures, 0 warnings).
+
+---
+
+- [x] **Real-world M1 Smoke Test & 5 Bug Fixes (14/14 tests passing):**
+  - Inspected all 11 saved macros in `~/Library/Application Support/Lyre/macros/` and caught **5 exact root causes**:
+    1. **Discord Soundboard clicks landed dead-center:** Electron had `AXManualAccessibility=false`, so hit-test returned the giant whole-window `AXWebArea` — replay matched `AXWebArea` and clicked its `midX/midY`! *Fix:* reject `AXWebArea`/`AXScrollArea`/`AXWindow`/elements >70% of window from Smart Lock (both capture & replay), and briefly wake `AXManualAccessibility` on `AXWebArea` hit-test.
+    2. **All 11/11 macros ended with a leaked `KEY Esc` (closed Raycast 32ms after typing `"calc"`!):** `Esc #1` of `double-Esc` stop was recorded before `Esc #2` stopped recording. *Fix:* `RecorderEngine.trimTrailingEsc` strips the leaked `Esc #1` on `double-Esc` stop.
+    3. **Raycast `"calc"` raced open animation:** `waitForOverlay` returned when `CGWindowList` appeared before `AXTextField` took focus. *Fix:* wait until overlay's `kAXFocusedUIElementAttribute` succeeds + `60ms` settle.
+    4. **GitHub search bar recorded unlabeled `AXGroup` (`minScore = 22` matched random `AXGroup`!) & raced tab switch:** *Fix:* promote unlabeled `AXGroup` up to compact labeled parent control (`AXButton`), reject unlabeled non-interactive roles from Smart Lock, raise fallback `minScore` to `50`, and add smart **window-title change wait** between tab/page clicks.
+    5. **Stray `com.lyre.app` attribution + false `failureCount`:** Dismiss Lyre popover when recording starts, ignore non-launcher keystrokes inside Lyre, and stop incrementing `failureCount` on safety pauses (`overlayAlreadyOpen`, `aborted`).
+  - **Known Smart Replay boundary logged:** Hover-revealed chrome (Zen **compact mode** auto-hidden sidebar) isn't triggered because Smart Replay skips cursor movement. Needs a lightweight `hover` step in Milestone 2.
+- [x] **Last open TCC question CLOSED on macOS 26.6.2 (`Lyre.app` standalone bundle):**
+  - Confirmed empirically: with **Accessibility = ON** and **Input Monitoring = OFF** (never granted, never prompted), `.defaultTap` captured global clicks, `⌘Space`, Raycast typing, Zen typing, Discord keys, `double-Esc`, and `⌃⌥⌘.` cleanly!
+  - **Consumer onboarding win:** Lyre v1 needs **1 single permission (Accessibility)** — zero Input Monitoring prompt, zero Screen Recording prompt! *(Verify on macOS 14/15 before public launch.)*
+- [x] **Milestone 1 Speed & Dropdown Polish (17/17 tests passing):**
+  - Fixed `1,500ms` × N spin bug when `target.ax == nil` (Pinned Spots now resolve instantly in `0ms`).
+  - Fixed redundant `180ms` `ensureWindowRaised` sleep when target app is already active/unminimized.
+  - Added `recordedDelayMs` capture + backwards-compatible `timingMode` (`smart` vs `recorded` exact timeline) + bolt/clock icon toggle, per-move trash delete, scrollable full list, and inline 2-click `Clear All`.
+- [x] **Discord Soundboard & Click-Multiplication Fixes + Hover-Only UI Warning:**
+  - Removed `AXRow`/`AXCell` from Smart Lock (`interactiveRoles` → `nonLockableContainerRoles`) so Electron multi-column rows never get clicked at `midX/midY` (which hit the middle sound tile instead of the clicked tile).
+  - Expanded `AXManualAccessibility` wake-up in `captureFingerprint` to cover `AXWebArea`, `AXRow`, and `AXCell` (kept awake through `buildAXFingerprint`, reset in `defer`), plus bounded child drill-down to the smallest interactive child containing `screenPoint`.
+  - Fixed `PlaybackEngine.postClick` multiplying rapid taps (`1+2+3=6`, `1+..+6=21`): emits strictly **1** physical click per recorded `mouseDown` step and forwards `clickCount` via `.mouseEventClickState`.
+  - **Hover-only UI decision (v1):** Deferred cursor-movement / hover-reveal replay (e.g., Zen compact mode auto-hidden sidebar) to avoid window-resize fragility; added a plain-language warning under Record Move instead.
+
+---
+
+## Next Step — Milestone 2 (Living Mimic UI)
+
+1. Confirm Discord soundboard triple-click fix + hover warning after relaunching `Lyre/build/Lyre.app`.
+2. **Build Milestone 2:** Custom geometric **Living Mimic** mascot (`18×18pt` menu bar template + reactive HUD states), Floating Recording HUD + Stop button + live semantic ripples, App-Action Palette (onboarding-picked trigger), Step Editor Timeline + 1-click **Re-target** (Self-Heal) + Silent Mode probe, Dry-Run Ghost Choreography, and **1-permission Guided Onboarding** (Accessibility only!). Keep hover-only UI warning visible in onboarding/recording tips.
+
+---
+
+## Open Decisions to Revisit After Spikes
+
+- **Mid-flow obstacle behavior:** Spike testing will reveal whether pre-flight overlay abort should also cover mid-flow surprises (e.g., an unrelated dialog/overlay popping up on step 4) or pause with **Resume / Stop**.
+- **Long text typing speed:** Measure real-world `unicodeEvents` speed/reliability for longer strings (100–500+ chars) across Raycast, Zen, and Discord without touching the clipboard.
+- **Stop/Kill-switch ergonomics:** Confirm `double-Esc` + `⌃⌥⌘.` feels natural during real Raycast recording.
+- **Final branding check before public launch:** Re-evaluate `"Lyre"` homophone (`"liar"`) and domain availability before spending on branding/signing identity.
+
+---
+
+## Honest Risk Watchlist
+
+- **Name collision / homophone:** `"Lyre"` sounds like `"Liar"` aloud and is a common word (domain/SEO/App Store search). Confirm comfort with this before branding/domain spend.
+- **Consumer TCC friction:** Requiring both Accessibility *and* Input Monitoring (if needed for keystroke recording) is the single biggest v1 drop-off risk. Verify whether an active `.defaultTap` vs. passive `.listenOnly` avoids one prompt on macOS 26.6.2.
+- **Synthetic `⌘Space` flakiness:** macOS/Raycast/WindowServer sometimes treats synthetic system hotkeys differently depending on `CGEventSource` state or Secure Input. Must be tested in Spike #1 before building full UI.
+- **Electron/Web AX lag:** `AXManualAccessibility` can lag 100ms–1s+ and degrade scrolling performance in Discord/VS Code/browsers if left enabled permanently.
+- **Code signing & notarization:** Unsigned local dev builds work for testing, but public consumer release requires Apple Developer ID + notarization + Sparkle.
+- **Liquid Glass / macOS 26 styling vs. macOS 14/15:** Keep custom surfaces cleanly adaptive so visuals look sharp on macOS 26 without breaking or looking broken on macOS 14/15.
