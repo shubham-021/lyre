@@ -349,4 +349,26 @@ final class LyreCoreTests: XCTestCase {
         let m2 = LyreMacro(name: "Finder New Window", steps: [menuStep])
         XCTAssertEqual(TargetResolver.evaluateSilentModeEligibility(for: m2).state, .untested)
     }
+
+    func testDragReplacementMatchesOriginatingClickID() {
+        let tgt = TargetFingerprint(
+            bundleID: "com.apple.finder",
+            appName: "Finder",
+            pinned: PinnedSpot(anchorEdge: .topLeft, offsetX: 10, offsetY: 10, normalizedX: 0.1, normalizedY: 0.1, recordedWindowWidth: 800, recordedWindowHeight: 600)
+        )
+        let id1 = UUID()
+        let id2 = UUID()
+        let click1 = RecordedRawEvent.click(timestamp: 1.0, button: .left, clickCount: 1, modifiers: [], target: tgt)
+        let keyBetween = RecordedRawEvent.keyDown(timestamp: 1.1, keyCode: 0, modifiers: [], characters: "a", isAutorepeat: false, isSecureInput: false, bundleID: "com.apple.finder", appName: "Finder")
+        var entries: [(id: UUID, event: RecordedRawEvent)] = [(id1, click1), (id2, keyBetween)]
+
+        let drag = RecordedRawEvent.drag(timestamp: 1.3, button: .left, from: tgt, to: tgt, durationMs: 250)
+        XCTAssertTrue(RecorderEngine.replaceClickEntry(id: id1, with: drag, in: &entries))
+        XCTAssertEqual(entries.count, 2)
+        if case .keyDown = entries[0].event, case .drag = entries[1].event {
+        } else {
+            XCTFail("Expected keyDown preserved and click replaced with drag, got \(entries)")
+        }
+        XCTAssertFalse(RecorderEngine.replaceClickEntry(id: UUID(), with: drag, in: &entries))
+    }
 }

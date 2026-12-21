@@ -119,10 +119,19 @@ Key corrections and upgrades identified during discussion:
 
 ---
 
-## Next Step — Milestone 2 (Living Mimic UI)
+- [x] **Milestone 2a Built — Living Mimic Identity, HUD, Ripples, Palette & 1-Permission Onboarding:**
+  - **Mid-session TCC relaunch catch:** Confirmed on macOS 26.6.2 that toggling Accessibility while Lyre is already running flips `AXIsProcessTrusted()` to `true` immediately, leaving `CGPreflightListenEventAccess()` stale at `false` until relaunch (breaking `double-Esc`/`⌃⌥⌘.`). Onboarding & popover now detect `AX && !ListenEvent` and surface a **1-click Relaunch Lyre** action; obsolete `Input Monitoring` row removed.
+  - **Mascot & Surfaces:** Option B geometric lyre-harp mark (`18×18pt` monochrome template in menu bar + reactive Idle/Watching/Replaying/Paused/Snag SwiftUI view), translucent vibrancy (`NSVisualEffectView`) tinted with warm stone-paper (light) / ink-charcoal (dark), teal-emerald / amber / vermilion semantic tokens.
+  - **Audio cues (off by default):** Built-in macOS `NSSound` choices + custom file upload (`.wav`/`.aiff`/`.caf`/`.mp3`/`.m4a`, copied to `~/Library/Application Support/Lyre/sounds/`, >3s duration warning) across 3 slots (`Captured`, `Finished`, `Snag / Stop`).
+  - **Surfaces added:** 1-Permission Guided Onboarding (Accessibility + relaunch guard + Palette shortcut picker with presets `⌃⌥Space`/`⌥⇧Space`/`⌃⇧Space`/custom/Skip + sounds + hover-only warning), draggable non-activating Floating Recording HUD (live app chain, Pause/Resume, Undo, explicit **Stop**), click-through Live Semantic Ripples, Spotlight-style App-Action Palette (active-app locked moves first, keyboard nav), and upgraded Menu Bar Popover.
+  - **Recorder bug fixed:** Drag replacement now matches the originating click UUID instead of blindly popping the last `.click` entry.
 
-1. Confirm Discord soundboard triple-click fix + hover warning after relaunching `Lyre/build/Lyre.app`.
-2. **Build Milestone 2:** Custom geometric **Living Mimic** mascot (`18×18pt` menu bar template + reactive HUD states), Floating Recording HUD + Stop button + live semantic ripples, App-Action Palette (onboarding-picked trigger), Step Editor Timeline + 1-click **Re-target** (Self-Heal) + Silent Mode probe, Dry-Run Ghost Choreography, and **1-permission Guided Onboarding** (Accessibility only!). Keep hover-only UI warning visible in onboarding/recording tips.
+---
+
+## Next Step — Test M2a, Then Build Milestone 2b
+
+1. Relaunch `Lyre/build/Lyre.app` and test: fresh Discord soundboard 3-click replay, Onboarding/Relaunch flow, Floating HUD + Live Ripples, Palette shortcut & search, custom audio upload, and hover-only warning dismissal.
+2. **Build Milestone 2b:** Step Editor Timeline (rename, delete, reorder, per-step delay & timing mode, hotkey binding with conflict warnings, Lock-to-App toggle, Window Title Safety Guard), **1-click Re-target (Self-Heal)**, **Silent Mode live probe** (*"Did that work?"*), Dry-Run Ghost Choreography, and dedicated Pre-flight Overlay Alert panel.
 
 ---
 

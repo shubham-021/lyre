@@ -10,9 +10,39 @@ public enum RecorderState: Sendable, Equatable {
     case paused
 }
 
-/// Captures pointer & keyboard events via `CGEventTap` and performs all AX inspection OFF the tap thread.
+public struct LiveCaptureInfo: Sendable {
+    public let latestStep: MacroStep?
+    public let rawCount: Int
+    public let stepCount: Int
+    public let isSecureInput: Bool
+    public let isPaused: Bool
+    public let ripplePoint: CGPoint?
+    public let rippleLabel: String?
+    public let appChain: [String]
+
+    public init(
+        latestStep: MacroStep?,
+        rawCount: Int,
+        stepCount: Int,
+        isSecureInput: Bool,
+        isPaused: Bool,
+        ripplePoint: CGPoint?,
+        rippleLabel: String?,
+        appChain: [String]
+    ) {
+        self.latestStep = latestStep
+        self.rawCount = rawCount
+        self.stepCount = stepCount
+        self.isSecureInput = isSecureInput
+        self.isPaused = isPaused
+        self.ripplePoint = ripplePoint
+        self.rippleLabel = rippleLabel
+        self.appChain = appChain
+    }
+}
+
 public final class RecorderEngine: @unchecked Sendable {
-    public var onLiveEvent: (@Sendable (MacroStep?, Int, Bool) -> Void)?
+    public var onLiveEvent: (@Sendable (LiveCaptureInfo) -> Void)?
     /// Parameter is `true` when stopped via `double-Esc` so the leaked first `Esc` is trimmed.
     public var onStopShortcut: (@Sendable (Bool) -> Void)?
 
@@ -25,8 +55,8 @@ public final class RecorderEngine: @unchecked Sendable {
     private var runLoop: CFRunLoop?
     private var thread: Thread?
     private var state: RecorderState = .idle
-    private var rawEvents: [RecordedRawEvent] = []
-    private var activeDragStart: (point: CGPoint, time: TimeInterval, button: MouseButtonType, target: TargetFingerprint?)?
+    private var rawEntries: [(id: UUID, event: RecordedRawEvent)] = []
+    private var activeDragStart: (clickID: UUID, point: CGPoint, time: TimeInterval, button: MouseButtonType, target: TargetFingerprint?)?
     private var lastEscTime: TimeInterval?
 
     public init() {}
@@ -41,7 +71,7 @@ public final class RecorderEngine: @unchecked Sendable {
         stopAndBuildSteps()
 
         stateLock.lock()
-        rawEvents = []
+        rawEntries = []
         activeDragStart = nil
         lastEscTime = nil
         state = .recording
@@ -120,16 +150,17 @@ public final class RecorderEngine: @unchecked Sendable {
         if state != .idle {
             state = paused ? .paused : .recording
         }
+        let info = buildLiveInfoLocked(ripplePoint: nil, rippleLabel: nil, isSecure: IsSecureEventInputEnabled())
         stateLock.unlock()
+        onLiveEvent?(info)
     }
 
     public func undoLastStep() {
         stateLock.lock()
-        if !rawEvents.isEmpty { rawEvents.removeLast() }
-        let count = rawEvents.count
-        let lastStep = coalescer.coalesce(rawEvents).last
+        if !rawEntries.isEmpty { rawEntries.removeLast() }
+        let info = buildLiveInfoLocked(ripplePoint: nil, rippleLabel: nil, isSecure: IsSecureEventInputEnabled())
         stateLock.unlock()
-        onLiveEvent?(lastStep, count, IsSecureEventInputEnabled())
+        onLiveEvent?(info)
     }
 
     @discardableResult
@@ -146,8 +177,8 @@ public final class RecorderEngine: @unchecked Sendable {
         workerQueue.sync {}
 
         stateLock.lock()
-        var snapshot = rawEvents
-        rawEvents = []
+        var snapshot = rawEntries.map(\.event)
+        rawEntries = []
         activeDragStart = nil
         stateLock.unlock()
 
@@ -155,6 +186,23 @@ public final class RecorderEngine: @unchecked Sendable {
             snapshot = RecorderEngine.trimTrailingEsc(from: snapshot)
         }
         return coalescer.coalesce(snapshot)
+    }
+
+    public static func replaceClickEntry(
+        id: UUID,
+        with replacement: RecordedRawEvent,
+        in entries: inout [(id: UUID, event: RecordedRawEvent)]
+    ) -> Bool {
+        guard let idx = entries.firstIndex(where: { entry in
+            guard entry.id == id else { return false }
+            if case .click = entry.event { return true }
+            return false
+        }) else {
+            return false
+        }
+        entries.remove(at: idx)
+        entries.append((id: UUID(), event: replacement))
+        return true
     }
 
     /// Removes the leaked 1st `Esc` event that preceded a `double-Esc` stop chord.
@@ -201,18 +249,29 @@ public final class RecorderEngine: @unchecked Sendable {
                 guard let target = self.resolver.captureFingerprint(at: point) else { return }
                 if target.bundleID == Bundle.main.bundleIdentifier { return }
 
+                let clickID = UUID()
                 if button == .left {
                     self.stateLock.lock()
-                    self.activeDragStart = (point, now, button, target)
+                    self.activeDragStart = (clickID, point, now, button, target)
                     self.stateLock.unlock()
                 }
-                self.appendRaw(.click(
+                let raw = RecordedRawEvent.click(
                     timestamp: now,
                     button: button,
                     clickCount: max(clickCount, 1),
                     modifiers: mods,
                     target: target
-                ))
+                )
+                let label: String = {
+                    if let menu = target.menuPath, !menu.isEmpty {
+                        return "Menu: \(menu.joined(separator: " → "))"
+                    }
+                    if target.ax != nil {
+                        return "Smart Lock: \(target.displayLabel)"
+                    }
+                    return "Pinned Spot"
+                }()
+                self.appendRaw(raw, id: clickID, ripplePoint: point, rippleLabel: label)
             }
 
         case .leftMouseDragged:
@@ -231,18 +290,28 @@ public final class RecorderEngine: @unchecked Sendable {
                 let dist = hypot(upPoint.x - start.point.x, upPoint.y - start.point.y)
                 if dist >= 18.0, let toTarget = self.resolver.captureFingerprint(at: upPoint) {
                     let durationMs = max(Int((now - start.time) * 1000), 100)
-                    self.stateLock.lock()
-                    if let last = self.rawEvents.last, case .click = last {
-                        self.rawEvents.removeLast()
-                    }
-                    self.stateLock.unlock()
-                    self.appendRaw(.drag(
+                    let dragEvent = RecordedRawEvent.drag(
                         timestamp: now,
                         button: start.button,
                         from: fromTarget,
                         to: toTarget,
                         durationMs: durationMs
-                    ))
+                    )
+                    self.stateLock.lock()
+                    guard self.state == .recording else {
+                        self.stateLock.unlock()
+                        return
+                    }
+                    if !RecorderEngine.replaceClickEntry(id: start.clickID, with: dragEvent, in: &self.rawEntries) {
+                        self.rawEntries.append((id: UUID(), event: dragEvent))
+                    }
+                    let info = self.buildLiveInfoLocked(
+                        ripplePoint: upPoint,
+                        rippleLabel: "Drag",
+                        isSecure: IsSecureEventInputEnabled()
+                    )
+                    self.stateLock.unlock()
+                    self.onLiveEvent?(info)
                 }
             }
 
@@ -318,17 +387,51 @@ public final class RecorderEngine: @unchecked Sendable {
         return Unmanaged.passUnretained(event)
     }
 
-    private func appendRaw(_ event: RecordedRawEvent, isSecure: Bool = IsSecureEventInputEnabled()) {
+    private func appendRaw(
+        _ event: RecordedRawEvent,
+        id: UUID = UUID(),
+        isSecure: Bool = IsSecureEventInputEnabled(),
+        ripplePoint: CGPoint? = nil,
+        rippleLabel: String? = nil
+    ) {
         stateLock.lock()
         guard state == .recording else {
             stateLock.unlock()
             return
         }
-        rawEvents.append(event)
-        let count = rawEvents.count
-        let lastStep = coalescer.coalesce(rawEvents).last
+        rawEntries.append((id: id, event: event))
+        let info = buildLiveInfoLocked(ripplePoint: ripplePoint, rippleLabel: rippleLabel, isSecure: isSecure)
         stateLock.unlock()
-        onLiveEvent?(lastStep, count, isSecure)
+        onLiveEvent?(info)
+    }
+
+    private func buildLiveInfoLocked(ripplePoint: CGPoint?, rippleLabel: String?, isSecure: Bool) -> LiveCaptureInfo {
+        let events = rawEntries.map(\.event)
+        let steps = coalescer.coalesce(events)
+        var chain: [String] = []
+        for event in events {
+            let name: String?
+            switch event {
+            case .click(_, _, _, _, let t): name = t.appName
+            case .menuSelect(_, _, let n, _): name = n
+            case .drag(_, _, let from, _, _): name = from.appName
+            case .scroll(_, _, _, let t): name = t?.appName
+            case .keyDown(_, _, _, _, _, _, _, let n): name = n
+            }
+            if let name, !name.isEmpty, chain.last != name {
+                chain.append(name)
+            }
+        }
+        return LiveCaptureInfo(
+            latestStep: steps.last,
+            rawCount: rawEntries.count,
+            stepCount: steps.count,
+            isSecureInput: isSecure,
+            isPaused: state == .paused,
+            ripplePoint: ripplePoint,
+            rippleLabel: rippleLabel,
+            appChain: Array(chain.suffix(4))
+        )
     }
 
     private func attributeFocusedAppOffTap() -> (bundleID: String, appName: String)? {

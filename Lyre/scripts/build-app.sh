@@ -10,6 +10,7 @@ echo "Building LyreApp ($CONFIG)..."
 swift build --package-path "$ROOT" -c "$CONFIG" --product LyreApp
 BIN_DIR="$(swift build --package-path "$ROOT" -c "$CONFIG" --show-bin-path)"
 
+killall Lyre 2>/dev/null || true
 rm -rf "$APP_DIR"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$BIN_DIR/LyreApp" "$CONTENTS/MacOS/Lyre"
@@ -52,3 +53,5 @@ PLIST
 echo "Ad-hoc signing $APP_DIR..."
 codesign --force --deep --sign - "$APP_DIR"
 echo "Built: $APP_DIR"
+echo "Launching $APP_DIR..."
+open "$APP_DIR"

@@ -293,7 +293,7 @@ Stored locally under `~/Library/Application Support/Lyre/macros/<uuid>.json` (at
 | Permission | Needed in v1? | Exact Reason | UX Strategy |
 | :--- | :--- | :--- | :--- |
 | **Accessibility** | **Yes** | `AXUIElement` inspection, window focus/title (`kAXTitleAttribute`), synthetic clicks/keys. | Guided deep-link to System Settings with live green checkmark when granted. |
-| **Input Monitoring** | **No (macOS 26.6.2 verified!)** | Confirmed on standalone `Lyre.app` (`com.lyre.app`): `.defaultTap` captures global clicks, `⌘Space`, and typed text with **Accessibility = ON, Input Monitoring = OFF**. | **1-permission v1 onboarding (Accessibility only)!** Keep fallback error messaging if macOS 14/15 or future OS tightens `.defaultTap`. |
+| **Input Monitoring** | **No (macOS 26.6.2 verified!)** | Confirmed on standalone `Lyre.app` (`com.lyre.app`): `.defaultTap` captures global clicks, `⌘Space`, and typed text with **Accessibility = ON, Input Monitoring = OFF** (app not listed in Input Monitoring). **Relaunch caveat:** toggling Accessibility *while running* leaves `CGPreflightListenEventAccess()` stale at `false` until relaunch. | **1-permission v1 onboarding (Accessibility only) + 1-click Relaunch guard** when `AXIsProcessTrusted() && !CGPreflightListenEventAccess()`. Keep fallback messaging if macOS 14/15 tightens `.defaultTap`. |
 | **Screen Recording** | **No** | Reserved for v1.1 Visual Match / optional thumbnails. | Zero prompt in v1. Step cards show crisp icon + semantic label instead of blank thumbnails. |
 
 ### Hotkeys & Conflict Honesty
