@@ -51,7 +51,7 @@ final class RippleOverlayController {
             return existing
         }
         let state = RippleOverlayState()
-        let hosting = NSHostingView(rootView: RippleCanvasView(state: state))
+        let hosting = LyreHostingView(rootView: RippleCanvasView(state: state))
         let win = NSWindow(
             contentRect: screen.frame,
             styleMask: [.borderless],
@@ -90,43 +90,50 @@ private struct RippleCanvasView: View {
 
 private struct SingleRippleView: View {
     let item: RippleItem
+    @Environment(\.colorScheme) private var colorScheme
     @State private var expanded = false
     @State private var faded = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Circle()
-                .stroke(LyreTheme.accent, lineWidth: 2.5)
-                .frame(width: expanded ? 48 : 16, height: expanded ? 48 : 16)
-                .opacity(faded ? 0 : 0.9)
+                .stroke(LyreTheme.accent.opacity(0.35), lineWidth: 1.5)
+                .frame(width: expanded ? 62 : 16, height: expanded ? 62 : 16)
+                .opacity(faded ? 0 : 0.7)
                 .position(item.localPoint)
 
-            HStack(spacing: 5) {
+            Circle()
+                .stroke(LyreTheme.accent, lineWidth: 2.2)
+                .frame(width: expanded ? 42 : 14, height: expanded ? 42 : 14)
+                .opacity(faded ? 0 : 0.92)
+                .position(item.localPoint)
+
+            HStack(spacing: 6) {
                 Text("\(item.number)")
                     .font(.system(size: 10, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 17, height: 17)
                     .background(LyreTheme.accent, in: Circle())
                 Text(item.label)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
             }
-            .padding(.leading, 4)
-            .padding(.trailing, 9)
-            .padding(.vertical, 3)
-            .background(Color.black.opacity(0.76), in: Capsule())
+            .padding(.leading, 5)
+            .padding(.trailing, 10)
+            .padding(.vertical, 4)
+            .background { GlassPillChipBackground() }
             .opacity(faded ? 0 : 1)
             .offset(
-                x: max(12, item.localPoint.x + 16),
+                x: max(12, item.localPoint.x + 18),
                 y: max(12, item.localPoint.y - (expanded ? 28 : 20))
             )
         }
         .onAppear {
-            withAnimation(.easeOut(duration: 0.42)) {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
                 expanded = true
             }
-            withAnimation(.easeIn(duration: 0.45).delay(0.62)) {
+            withAnimation(.easeIn(duration: 0.42).delay(0.62)) {
                 faded = true
             }
         }

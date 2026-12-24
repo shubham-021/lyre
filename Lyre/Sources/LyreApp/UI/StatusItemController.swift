@@ -18,8 +18,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             button.image = LyreMenuBarIcon.image(for: model.mascotState)
         }
 
-        // Attach a native NSMenu directly to NSStatusItem (same pattern as standard macOS
-        // menu bar apps) so an auto-hidden menu bar stays pinned open until dismissed.
+        // Native NSMenu keeps auto-hidden macOS menu bars pinned open until dismissed.
         menu.delegate = self
         menu.autoenablesItems = false
         statusItem.menu = menu
@@ -49,11 +48,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(.sectionHeader(title: "Lyre · \(model.statusLabel)"))
 
         if !model.axTrusted {
-            let setupItem = makeItem(title: "Allow Accessibility…", symbol: "lock.shield", action: #selector(openSetup))
-            menu.addItem(setupItem)
+            menu.addItem(makeItem(title: "Allow Accessibility…", symbol: "lock.shield", action: #selector(openSetup)))
         } else if model.needsRelaunchForInput {
-            let relaunchItem = makeItem(title: "Relaunch to Wake Stop Shortcuts", symbol: "arrow.clockwise", action: #selector(relaunchApp))
-            menu.addItem(relaunchItem)
+            menu.addItem(makeItem(title: "Relaunch to Wake Stop Shortcuts", symbol: "arrow.clockwise", action: #selector(relaunchApp)))
         }
 
         if model.isRecording {
@@ -84,12 +81,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             menu.addItem(recordItem)
 
             if let lock = model.lockSuggestion {
-                let lockItem = makeItem(
+                menu.addItem(makeItem(
                     title: "Lock Last Move to \(lock.appName)",
                     symbol: "scope",
                     action: #selector(lockLastMacro)
-                )
-                menu.addItem(lockItem)
+                ))
             }
         }
 
@@ -99,69 +95,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
         menu.addItem(paletteItem)
 
-        menu.addItem(.separator())
-
-        if model.macros.isEmpty {
-            let empty = NSMenuItem(title: "No moves yet", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
-        } else {
-            let groups = groupedMacros(model.macros)
-            for group in groups {
-                menu.addItem(.sectionHeader(title: group.name))
-                for macro in group.macros {
-                    let symbol: String = {
-                        if macro.health.failureCount > 0 { return "exclamationmark.triangle" }
-                        if macro.hasPromptBeforeRun { return "text.cursor" }
-                        if macro.scope.lockedBundleID != nil { return "scope" }
-                        return "play.fill"
-                    }()
-                    let item = makeItem(title: macro.name, symbol: symbol, action: #selector(playMacro(_:)))
-                    item.representedObject = macro.id
-                    if let hk = macro.trigger.hotkey {
-                        applyKeyEquivalent(hk, to: item)
-                    }
-                    menu.addItem(item)
-                }
-            }
-
-            menu.addItem(.separator())
-
-            let manageItem = makeItem(title: "Manage Moves", symbol: "slider.horizontal.3", action: nil)
-            let manageMenu = NSMenu()
-            manageMenu.autoenablesItems = false
-            for macro in model.macros {
-                let rowItem = NSMenuItem(title: macro.name, action: nil, keyEquivalent: "")
-                let sub = NSMenu()
-                sub.autoenablesItems = false
-
-                let editItem = makeItem(title: "Edit…", symbol: "slider.horizontal.3", action: #selector(editMacro(_:)))
-                editItem.representedObject = macro.id
-                sub.addItem(editItem)
-
-                let timingTitle = macro.execution.timingMode == .recorded ? "Switch to Smart Speed" : "Switch to Exact Timing"
-                let timingItem = makeItem(title: timingTitle, symbol: macro.execution.timingMode == .recorded ? "bolt.fill" : "clock.fill", action: #selector(toggleTiming(_:)))
-                timingItem.representedObject = macro.id
-                sub.addItem(timingItem)
-
-                let dupItem = makeItem(title: "Duplicate", symbol: "plus.square.on.square", action: #selector(duplicateMacro(_:)))
-                dupItem.representedObject = macro.id
-                sub.addItem(dupItem)
-
-                sub.addItem(.separator())
-
-                let delItem = makeItem(title: "Delete", symbol: "trash", action: #selector(deleteMacro(_:)))
-                delItem.representedObject = macro.id
-                sub.addItem(delItem)
-
-                rowItem.submenu = sub
-                manageMenu.addItem(rowItem)
-            }
-            manageMenu.addItem(.separator())
-            manageMenu.addItem(makeItem(title: "Clear All Moves…", symbol: "trash", action: #selector(clearAllMacros)))
-            manageItem.submenu = manageMenu
-            menu.addItem(manageItem)
-        }
+        menu.addItem(makeItem(title: "Open Lyre Studio…", symbol: "macwindow.on.rectangle", action: #selector(openStudio)))
 
         menu.addItem(.separator())
 
@@ -202,6 +136,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         DispatchQueue.main.async { [weak self] in self?.model.openPalette() }
     }
 
+    @objc private func openStudio() {
+        DispatchQueue.main.async { [weak self] in self?.model.openStudio() }
+    }
+
     @objc private func openSetup() {
         DispatchQueue.main.async { [weak self] in self?.model.showOnboarding() }
     }
@@ -212,50 +150,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func quitApp() {
         NSApp.terminate(nil)
-    }
-
-    @objc private func playMacro(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let macro = self.model.macros.first(where: { $0.id == id }) else { return }
-            self.model.play(macro)
-        }
-    }
-
-    @objc private func editMacro(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID else { return }
-        DispatchQueue.main.async { [weak self] in self?.model.openStepEditor(macroID: id) }
-    }
-
-    @objc private func toggleTiming(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID else { return }
-        DispatchQueue.main.async { [weak self] in self?.model.toggleTimingMode(id: id) }
-    }
-
-    @objc private func duplicateMacro(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID else { return }
-        DispatchQueue.main.async { [weak self] in self?.model.duplicateMacro(id: id, openInEditor: false) }
-    }
-
-    @objc private func deleteMacro(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID else { return }
-        DispatchQueue.main.async { [weak self] in self?.model.deleteMacro(id: id) }
-    }
-
-    @objc private func clearAllMacros() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            let alert = NSAlert()
-            alert.messageText = "Clear all saved moves?"
-            alert.informativeText = "This deletes every recorded move from this Mac."
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "Clear All")
-            alert.addButton(withTitle: "Cancel")
-            NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertFirstButtonReturn {
-                self.model.clearAllMacros()
-            }
-        }
     }
 
     // MARK: - Helpers
@@ -299,49 +193,5 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             guard name.count == 1 else { return nil }
             return name.lowercased()
         }
-    }
-
-    private func groupedMacros(_ macros: [LyreMacro]) -> [(name: String, macros: [LyreMacro])] {
-        var order: [String] = []
-        var map: [String: (name: String, items: [LyreMacro])] = [:]
-        for macro in macros {
-            let info = groupInfo(for: macro)
-            if map[info.id] == nil {
-                order.append(info.id)
-                map[info.id] = (info.name, [])
-            }
-            map[info.id]?.items.append(macro)
-        }
-        return order.compactMap { key in
-            map[key].map { ($0.name, $0.items) }
-        }
-    }
-
-    private func groupInfo(for macro: LyreMacro) -> (id: String, name: String) {
-        if let bid = macro.scope.lockedBundleID, let name = macro.scope.lockedAppName {
-            return (bid, name)
-        }
-        var counts: [String: (name: String, count: Int)] = [:]
-        for step in macro.steps {
-            switch step.kind {
-            case .click(let c):
-                let cur = counts[c.target.bundleID]?.count ?? 0
-                counts[c.target.bundleID] = (c.target.appName ?? c.target.bundleID, cur + 1)
-            case .keyShortcut(let k):
-                if let hint = k.overlayHint {
-                    let cur = counts[hint.expectedBundleID]?.count ?? 0
-                    counts[hint.expectedBundleID] = (hint.appName, cur + 1)
-                }
-            case .menuSelect(let m):
-                let cur = counts[m.bundleID]?.count ?? 0
-                counts[m.bundleID] = (m.appName ?? m.bundleID, cur + 1)
-            default:
-                break
-            }
-        }
-        if let top = counts.max(by: { $0.value.count < $1.value.count }) {
-            return (top.key, top.value.name)
-        }
-        return ("all-apps", "All Apps")
     }
 }

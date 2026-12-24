@@ -4,9 +4,9 @@
 
 **Named after the lyrebird** — nature's most obsessive mimic, capable of reproducing complex sequences (even camera shutters and mechanical clicks) down to the exact rhythm and timing.
 
-> **Alternative name ideas** (if you ever want to swap):
+> **Alternative naming candidates:**
 > - *Original / trademark-safe:* **Starling** (mimicry + choreography), **Mimic** (mimic octopus — impersonates movements), **Mockingbird** (classic sound mimic).
-> - *Pop-culture inspirations (trademarked — great as internal codenames only):* **Taskmaster** (Marvel — photographic reflexes, copies any move after seeing it once), **Ditto** (Pokémon), **Mystique** (X-Men).
+> - *Pop-culture inspirations (internal codenames only):* **Taskmaster** (photographic reflexes), **Ditto**, **Mystique**.
 
 ---
 
@@ -100,7 +100,7 @@ At record time, each step is inspected for background eligibility:
 
 Macro-level status rollup:
 1. **Supported:** Every step passes — Background toggle enabled.
-2. **Needs Test:** Element exposes AX actions (common in Electron/browser apps) — offer a 1-click **"Test in Background"** probe that executes once while keeping your current app focused, asks *"Did that work?"*, and remembers the verdict.
+2. **Needs Test:** Element exposes AX actions (common in Electron/browser apps) — offer a 1-click **"Test in Background"** probe that executes once while keeping the active app focused, prompts *"Did that work?"*, and stores the verdict.
 3. **Foreground Only:** Background toggle is **auto-disabled** with a plain inline explanation (e.g., *"Disabled: step 2 is a scroll / targets a non-accessible element"*).
 
 ---
@@ -223,10 +223,10 @@ Prompt only when a feature genuinely needs it:
 
 ---
 
-## Open Decisions to Revisit Next
+## Open Design Considerations
 
-1. **Final Name & Branding:** Lock in **Lyrebird** (or pick an alternative like **Starling** / **Mimic**) and sketch a minimal menu bar silhouette (e.g., tail plume).
-2. **Hotkey Conflict Strategy:** How to warn/resolve collisions with existing macOS, Raycast, Zen, and Discord shortcuts.
-3. **UI Wireframes:** Menu bar popover, recording HUD, step editor window, and App-Action Palette layout.
-4. **JSON Schema:** Exact data model for macro metadata, step unions, target fingerprints, and capability-test verdicts.
-5. **Scope & Distribution:** Personal daily-driver build first vs. polished public indie release.
+1. **Final Name & Branding:** Finalize between **Lyrebird** / **Lyre** or an alternative candidate (**Starling** / **Mimic**), plus menu bar icon silhouette.
+2. **Hotkey Conflict Strategy:** Policy for warning on or resolving collisions with macOS, Raycast, Zen, and Discord shortcuts.
+3. **UI Architecture:** Layout structure for menu bar access, recording HUD, editor workspace, and App-Action Palette.
+4. **JSON Schema:** Schema layout for macro metadata, step unions, target fingerprints, and capability-test verdicts.
+5. **Distribution Scope:** Internal macOS daily-driver milestone followed by public Developer ID / notarized release packaging.

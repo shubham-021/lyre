@@ -24,7 +24,7 @@ sleep 2 && ./spike1 raycast-check
 ```
 
 ### Test 3 — TCC Matrix: `.defaultTap` vs `.listenOnly`
-With Accessibility enabled for your terminal and Input Monitoring disabled:
+With Accessibility enabled for the host terminal and Input Monitoring disabled:
 ```bash
 ./spike1 tap-test defaultTap 10
 ```

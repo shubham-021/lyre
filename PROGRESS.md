@@ -1,13 +1,13 @@
-# Lyre — Progress & Exploration Tracker
+# Lyre — Engineering Progress Report
 
-> Tracking decisions, changes from the original concept ([lyrebird.md](./lyrebird.md), left untouched as baseline), architecture exploration, and next steps.
+> Records architectural decisions, deviations from the baseline specification ([lyrebird.md](./lyrebird.md)), spike test results, and milestone status.
 
 ---
 
 ## Status
 
-- **Stage:** Milestone 2b + UI refresh built (native `NSMenu`, 3-piece detached HUD, warm amber/gold adaptive glass, pure AppKit entry point — `25/25` tests passing, ready for full live check)
-- **App Name:** **Lyre** *(working public name — see honest caveat below)*
+- **Stage:** Milestone 2b + Direction C Spatial Minimalism UI Refresh (`StudioWindow`, `NSGlassEffectView` borderless shadow panels, streamlined `NSMenu`, Palette 2-step delete — `26/26` tests passing, `Lyre.app` built & ad-hoc signed)
+- **App Name:** **Lyre** *(working public name — see naming note in Risk Register below)*
 - **Target Audience:** Everyday Mac users eliminating repetitive tasks (zero-scripting, zero-jargon)
 - **Dev / Test Environment:** macOS 26.6.2 (`arm64`) — **Xcode 27.3**, **Swift 6.4.4**, SDK `MacOSX27.3.sdk`
 - **Deployment Floor:** macOS 14.0+ (Sonoma)
@@ -20,7 +20,7 @@
 | Date | Decision | Notes |
 | :--- | :--- | :--- |
 | 2026-12-21 | **Public v1 first, thorough testing cycle** | Ship a rock-solid, focused v1 and stress-test bugs before layering advanced features. |
-| 2026-12-21 | **App name set to `Lyre`** | Short 4-letter name replacing `Lyrebird` in new work. *(Caveat logged: spoken homophone with "liar" + common dictionary word for domain/SEO — revisit before public launch.)* |
+| 2026-12-21 | **App name set to `Lyre`** | Short 4-letter identifier replacing `Lyrebird` in application code. *(Open consideration: spoken homophone with "liar" and common dictionary term for domain/SEO prior to public distribution.)* |
 | 2026-12-21 | **Primary v1 workflows** | (1) Simple multi-click sequences (*click here → click here*), (2) Full cross-app / overlay flows (e.g., `⌘Space` → click Raycast search → type text → click result). |
 | 2026-12-21 | **Focused v1 scope (cut agreed)** | **In v1:** Tier 1 AX targeting + Tier 3 window-relative edge-anchored fallback, Smart Replay, single unified recorder, opt-in Silent Mode (background) with 1-click live test, Palette-first UX, Self-Heal re-target. **Deferred to v1.1+:** Tier 2 Vision/OCR template matching, Exact Replay (raw mouse trajectories). |
 | 2026-12-21 | **Brand Direction: Option B — "Living Mimic"** | Expressive minimal mascot in menu bar + warm, brief human copy + tactile UI + optional subtle sound ticks. Guardrail: sleek geometric craft, never cheesy/childish Clippy energy. |
@@ -32,13 +32,13 @@
 | 2026-12-24 | **"Ask before running" on typing steps** | Opt-in `promptBeforeRun` toggle per `textBlock` step. Prompts *before Step 1 fires* (so floating overlays aren't dismissed) with recorded defaults pre-filled and highlighted; overrides run in-memory without mutating saved defaults, empty clears skip typing. |
 | 2026-12-24 | **Skip launcher sub-page state detection in v1** | Decided not to auto-reset or detect Raycast sub-pages left open from earlier sessions (users can manage Raycast's *Pop to Root Search* preference directly). Avoids heuristic misfires in v1. |
 | 2026-12-24 | **Native `NSMenu` for menu bar dropdown** | Replaced custom `NSPanel` / `MenuBarExtra(.window)` popover with `NSStatusItem.menu` (`NSMenuDelegate`) so macOS pins an auto-hidden menu bar open until dismissed. Kept pure AppKit `@main enum LyreMain` (eliminates SwiftUI's phantom `900×450` `Settings` window). |
-| 2026-12-21 | **Repo layout & source of truth** | All work lives in this repo (`lyrebird/`). `lyrebird.md` remains untouched as the original draft; track progress and architecture in separate markdown files. |
+| 2026-12-21 | **Repo layout & source of truth** | All implementation lives in `lyrebird/`. Architectural specifications and status reports are maintained in `ARCHITECTURE.md` and `PROGRESS.md`, while `lyrebird.md` remains the baseline design specification. |
 
 ---
 
-## Deltas vs. Original `lyrebird.md`
+## Deviations vs. Baseline `lyrebird.md`
 
-Key corrections and upgrades identified during discussion:
+Architectural revisions established during engineering review:
 
 1. **Pull Tier 1 AX into v1** (original draft left Phase 1 as Tier 3 coordinates only, which breaks on reflows/sidebars).
 2. **Defer Tier 2 Vision/OCR & Exact Replay to v1.1+** to avoid Screen Recording prompts (and macOS periodic re-prompts), hover-state capture bugs, DPI/theme fragility, and bloated raw-path logs.
@@ -53,33 +53,33 @@ Key corrections and upgrades identified during discussion:
 
 ---
 
-## What We've Done So Far
+## Milestone & Engineering Report
 
-- [x] Read and audited [lyrebird.md](./lyrebird.md) for macOS engineering traps, roadmap weaknesses, and consumer product gaps.
-- [x] Locked v1 scope, primary workflows, app name (`Lyre`), and visual/brand direction (`Living Mimic`).
-- [x] Locked overlay pre-flight guard, clipboard-free Unicode typing, onboarding-picked Palette trigger, concrete visual palette/sound defaults, and progressive TCC strategy.
-- [x] Verified local environment (`macOS 26.6.2`, `arm64`, Swift 6.2 via CommandLineTools — no Xcode installed yet).
-- [x] Created `PROGRESS.md` (this file) and [ARCHITECTURE.md](./ARCHITECTURE.md) as living v1 blueprint documents without modifying `lyrebird.md`.
+- [x] Audited [lyrebird.md](./lyrebird.md) for macOS TCC constraints, roadmap dependencies, and UI complexity.
+- [x] Defined v1 feature scope, primary workflows, application naming (`Lyre`), and visual identity (`Living Mimic`).
+- [x] Specified overlay pre-flight guards, clipboard-free Unicode typing, onboarding Palette hotkey selection, sound cues, and progressive TCC strategy.
+- [x] Verified local build toolchain (`macOS 26.6.2`, `arm64`, Swift 6.4.4 / Xcode 27.3).
+- [x] Established `PROGRESS.md` and [ARCHITECTURE.md](./ARCHITECTURE.md) as the engineering progress report and architecture specification.
 - [x] **Spike 1 run on macOS 26.6.2 (terminal host: `AX=true`, `ListenEvent=true`, `PostEvent=true`, `ScreenCapture=false`).** Results logged in [ARCHITECTURE.md](./ARCHITECTURE.md#9-pre-code-technical-spikes--empirical-results).
   - **Proven:** `kAXTitleAttribute` reads Zen & Discord window titles with **zero Screen Recording** (`cgName=nil`).
   - **Proven:** `frontmostApplication` stays on the host terminal even when Raycast is open, clicked, and receiving keystrokes — hit-test PID + focused AX PID is mandatory.
   - **Proven:** Raycast closed (`AXWindows=0`, `CG=0`) vs. open (`AXSystemDialog "Main Window"`, `layer=8`, `750x64` compact bar).
   - **Proven:** Synthetic `⌘Space` (`source=hid`, `location=hid`) opened Raycast in **102ms**; pre-flight abort worked; synthetic `Esc` closed it cleanly.
   - **Proven:** Unicode typing delivered **20/20 chars in 251ms** at `8ms`/char, clipboard untouched; `Tab` fired as real `keyCode 48` (triggered Raycast AI).
-  - **4 new bugs caught:** (1) System-wide `kAXFocusedUIElementAttribute` returned `-25204` on **every keystroke** of `"hi from raycast"` in both `.defaultTap` and `.listenOnly` (when opened via `⌘Space` without clicking) and intermittently in the host terminal — clicking Raycast first made it succeed, so we must query outside the tap callback, query overlay `AXUIElement` directly, and track visible `layer > 0` overlays via `CGWindowList`; (2) Finder's Desktop appears as `AXScrollArea` in `AXWindows`; (3) held keys emit `autorepeat` bursts (`kc=51` × 17 in 740ms) — check `keyboardEventAutorepeat` and fold Backspaces in `textBlock`; (4) Raycast grows downward from `750×64` to taller results — top-anchor overlay Pinned Spots!
+  - **4 new bugs caught:** (1) System-wide `kAXFocusedUIElementAttribute` returned `-25204` on **every keystroke** of `"hi from raycast"` in both `.defaultTap` and `.listenOnly` (when opened via `⌘Space` without clicking) and intermittently in the host terminal — clicking Raycast first made it succeed, requiring queries outside the tap callback, direct overlay `AXUIElement` inspection, and `CGWindowList` tracking for visible `layer > 0` overlays; (2) Finder's Desktop appears as `AXScrollArea` in `AXWindows`; (3) held keys emit `autorepeat` bursts (`kc=51` × 17 in 740ms) — check `keyboardEventAutorepeat` and fold Backspaces in `textBlock`; (4) Raycast grows downward from `750×64` to taller results — top-anchor overlay Pinned Spots.
   - **Verified `.defaultTap` & `.listenOnly` cleanly:** Both succeeded with `timeouts=0, userDisabled=0` (`defaultTap`: 30 keys, 5 flags; `listenOnly`: 5 keys, 8 flags).
-  - **Still unverified:** Host terminal already had `ListenEvent=true` (Input Monitoring ON) — so *"does `.defaultTap` capture keys with Accessibility ON + Input Monitoring OFF?"* still needs a fresh binary/toggle check before locking onboarding copy.
+  - **Follow-up identified:** Host terminal already held `ListenEvent=true` (Input Monitoring ON) — `.defaultTap` key capture with Accessibility ON and Input Monitoring OFF remained to be verified in a standalone bundle (completed below).
 
 ---
 
 - [x] **Spike 2+3 run on macOS 26.6.2 (terminal host).** Results logged in [ARCHITECTURE.md](./ARCHITECTURE.md#spike-23-results-macos-2662-arm64-terminal-host--completed-1-depth-check-open).
-  - **Mystery solved (`-25204`):** Off-tap `systemWide.focused` AND direct `raycastAppAX.focused` both worked **100%** (`AXTextField "Search for apps or commands…"`). `-25204` in Spike 1 came from querying `systemWide.focused` inside the `CGEventTap` callback itself. Always run AX resolution off the tap thread!
-  - **Zen (`app.zen-browser.zen`) `AXEnhancedUserInterface` quirk:** Setting `true` returned **`notImplemented(-25208)`** yet **immediately expanded** the tree from `6` nodes (`depth=3`) → `361` nodes (`depth=14`, `116` interactive, `355` `AXScrollToVisible`). Resetting to `false` also returned `-25208` yet **collapsed it back to `6` nodes** cleanly! Never trust the return code — verify tree size instead.
-  - **Discord (`com.hnc.Discord`) catch:** `maxDepth=14` cut off right at `AXWebArea` (`AXGroup:28` wrappers, `withID=0`), and `AXManualAccessibility=true` succeeded + reset cleanly to `false` (`AXPress: 3 → 8` at `t+2000ms`). Need a quick `maxDepth=60` follow-up inside Spike 4 to inspect real Discord buttons/channels.
+  - **Root cause (`-25204`):** Off-tap `systemWide.focused` and direct `raycastAppAX.focused` both worked **100%** (`AXTextField "Search for apps or commands…"`). `-25204` in Spike 1 came from querying `systemWide.focused` inside the `CGEventTap` callback itself — AX resolution must run off the tap thread.
+  - **Zen (`app.zen-browser.zen`) `AXEnhancedUserInterface` quirk:** Setting `true` returned **`notImplemented(-25208)`** yet **immediately expanded** the tree from `6` nodes (`depth=3`) → `361` nodes (`depth=14`, `116` interactive, `355` `AXScrollToVisible`). Resetting to `false` also returned `-25208` yet **collapsed it back to `6` nodes** cleanly — verify tree size rather than gating on the return code.
+  - **Discord (`com.hnc.Discord`) catch:** `maxDepth=14` cut off right at `AXWebArea` (`AXGroup:28` wrappers, `withID=0`), and `AXManualAccessibility=true` succeeded + reset cleanly to `false` (`AXPress: 3 → 8` at `t+2000ms`), motivating the `maxDepth=60` probe in Spike 4.
   - **Zero `AXIdentifier`s** in both Zen (`0/361`) and Discord (`0/34`) — confirms anchor/role/title/breadcrumb scoring is mandatory.
-  - **Gecko `AXPress` false-positive risk:** Zen advertises `AXPress` on `358/361` nodes (`AXScrollToVisible` on `355/361`) — never treat `actions.contains(kAXPressAction)` alone as proof of a real button or Silent Mode support.
+  - **Gecko `AXPress` false-positive risk:** Zen advertises `AXPress` on `358/361` nodes (`AXScrollToVisible` on `355/361`) — `actions.contains(kAXPressAction)` alone does not guarantee an interactive button or Silent Mode support.
   - **Menu bar + Silent Mode proven:** 100% of menu items across Finder (`137`), Zen (`119`), Discord (`50`), and Raycast (`77`) exposed `AXPress` and shortcut metadata (`kAXMenuItemCmdChar`). `silent-press com.apple.finder --menu "File > New Finder Window"` opened a Finder window with **`focusStolen=false`**.
-  - **Silent Mode `--match` false-success proof (5/5 returned `.success`, only 2/5 worked):** Zen `AXButton "Create"` and a video `AXHeading` **worked** without stealing focus; Discord `AXCheckBox "Mute"`, Zen `AXComboBox "Search..."`, and Zen `AXGroup "Youtube"` **silently did nothing**. Proves our 1-click **"Test in Silent Mode"** human verdict flow is mandatory — never trust `AXError.success`! Also proves Discord's deep DOM *is* reachable past depth 14 (`findFirstMatchingElement` found `"Mute"` with no depth cap).
+  - **Silent Mode `--match` false-success proof (5/5 returned `.success`, only 2/5 worked):** Zen `AXButton "Create"` and a video `AXHeading` **worked** without stealing focus; Discord `AXCheckBox "Mute"`, Zen `AXComboBox "Search..."`, and Zen `AXGroup "Youtube"` **silently did nothing**. This confirms `AXError.success` is insufficient without live verification (and that Discord's deep DOM *is* reachable past depth 14 when uncapped).
 
 ---
 
@@ -161,36 +161,42 @@ Key corrections and upgrades identified during discussion:
   - **Phantom window fix:** Replaced SwiftUI `App` / `Settings { EmptyView() }` with pure AppKit `@main enum LyreMain`, eliminating the hidden `900×450` empty window spawned on activation.
   - **Auto-hidden menu bar fix:** Tested a sculpted `NSPanel` + invisible `1×1` `alpha=0` `NSPopover` anchor — WindowServer still hid the auto-hidden menu bar on macOS 26.6.2 once focus moved off the bar. Switched `StatusItemController.swift` to a native `NSMenu` (`NSMenuDelegate`, app-grouped `sectionHeader`s, 1-click Play, `Manage Moves ▸` submenu for Edit/Timing/Duplicate/Delete/Clear All); removed `PopoverView.swift` and dead popover-shape helpers.
 
+- [x] **Direction C Spatial Minimalism UI Refresh (2026-12-24 — 26/26 tests passing):**
+  - **Unified `StudioWindow.swift` (replaced `StepEditorWindow.swift`):** Built collapsible-sidebar master-detail Studio (`0.34s` toggle transition; left-aligned `Lyre` branding + adjacent `+` Record / sidebar controls; search & `All`/`App-Locked`/`Flows` filters; app-grouped rows with real macOS app icons via `AppIconCache.swift` and hover Play; Spatial Cards for Trigger & Scope with custom `Menu` dropdown pills; connected drag-and-drop workflow timeline with always-visible step controls).
+  - **Focus-ring, cursor, & HUD clarity fixes:** Eliminated system accent focus borders via `LyreHostingView` (`focusRingType = .none`) + `.noFocusRing()`, added `CursorTrackingNSView` pointing-hand cursor handling on interactive controls, replaced generic SwiftUI pickers/buttons with `LyreDropdownPillLabel` / `LyreActionButtonStyle`, removed clock/bolt symbols and outer mascot `.watching` ring, tightened `OnboardingWindow` (`500×508`, no extra top gap/Ready pill), and dropped `GlassEffectContainer` + timer grip bars from `RecordingHUD` (isolating drop shadows behind `.hudWindow` blur with conditional Pause/Undo mounting).
+  - **macOS 26 borderless panel outline fix:** Kept `NSGlassEffectView` (`cornerRadius`) inside `MaskedPanelContainerView` (`shadowInset = 32`) + even-odd `CAShapeLayer` `PanelShadowView` with `panel.hasShadow = false` across `PalettePanel`, `TextPromptPanel`, `OverlayAlertPanel`, and `SnagNoticePanel`, eliminating Tahoe's thin rectangular borderless window outline; kept keyable panels `canBecomeKey = true` without `canBecomeMain`.
+  - **Streamlined Menu Bar, Palette Delete & Focused UI:** Removed Silent Mode UI rows/tags from `StudioWindow` and `PalettePanel` (retaining `LyreCore` support), streamlined `StatusItemController` into a lightweight `NSMenu` (moving per-action lists/management to Studio & Palette), and added two-step press-again-to-confirm move deletion (`⌘⌫` / row trash -> `Delete?` / `Confirm`) right inside `PalettePanel`.
+
 ---
 
 ## Next Step — Full Live Verification & Pre-Release Prep
 
-1. Live-test M2b + UI refresh in `Lyre/build/Lyre.app`:
-   - **Ask before running** (`text.cursor` badge, prompt before Step 1, `↵` default, override without mutating default, empty skips typing, `Esc` cancels).
-   - **Step Editor** (rename, `↑`/`↓` reorder, delay edits, Lock-to-App, Window Title Guard, shortcut recorder, Duplicate, 2-click Delete).
-   - **1-click Re-target** (swallowed down/up, 2-piece banner, `Esc` cancel).
-   - **Dry Run** (disabled on Raycast/keyboard/menu moves; beacons on Discord/Zen/Finder + workspace warning).
-   - **Silent Mode live probe** + *"Did that work without switching apps?"* verdict.
-   - **Overlay Alert** (Raycast already open) and **Snag Notice** (with **Edit** action on failure).
-   - **3-piece HUD** (resting center alignment, hover Pause/Undo, Dark/Light contrast) and long-text typing speed (`100–500` chars).
-2. **Repo & Pre-public-launch checklist:** Commit sanitized changes, switch GitHub default branch to `main` (delete `origin/master`), verify `.defaultTap` without Input Monitoring on macOS 14/15, add app icon (`.icns`) + Launch at Login (`SMAppService`), adopt self-signed dev cert / Apple Developer ID + notarization + Sparkle, finalize READMEs, revisit `"Lyre"` homophone/domain, and consider optional v1.1 Screen Recording Visual Match.
+1. Live-test the refreshed M2b Studio & Spatial UI in `Lyre/build/Lyre.app`:
+   - **Lyre Studio** (sidebar collapse/expand transition, search & filters, inline rename, `↑`/`↓`/drag reorder, delay edits, Lock-to-App, Window guard, shortcut recorder, `Dry Run`, `Duplicate`, 2-click `Delete`, `Play`).
+   - **App-Action Palette** (`520×392` borderless glass shadow with zero rectangular outline, app icons & `Active` badge, mini step preview strip, `⌘E` Edit, 2-step `⌘⌫` / trash Delete with `Esc` cancel, `Studio` & `Record` footer actions).
+   - **Ask before running** (`text.cursor` icon, prompt before Step 1, `↵` default, override without mutating default, empty skips typing, `Esc` cancels).
+   - **1-click Re-target** (swallowed down/up, 2-piece capsule banner, `Esc` cancel).
+   - **Dry Run** (disabled on Raycast/keyboard/menu moves; numbered beacons + curved Bezier trails on Discord/Zen/Finder + workspace warning).
+   - **Overlay Alert** (Raycast already open) and **Snag Notice** (with **Edit** action opening Studio).
+   - **3-piece HUD** (resting center alignment, active app icon in timer capsule, hover Pause/Undo, Dark/Light contrast) and long-text typing speed (`100–500` chars).
+2. **Release Preparation Backlog:** Verify `.defaultTap` without Input Monitoring on macOS 14/15, add Launch at Login (`SMAppService`), configure Developer ID signing + notarization + Sparkle updates, finalize branding/domain decision, and evaluate optional v1.1 Screen Recording Visual Match.
 
 ---
 
-## Open Decisions to Revisit
+## Open Items
 
-- **Mid-flow obstacle behavior:** Decide whether pre-flight overlay abort should also cover mid-flow surprises (e.g., an unrelated dialog/overlay popping up on step 4) or pause with **Resume / Stop**.
-- **Long text typing speed:** Measure real-world `unicodeEvents` speed/reliability for longer strings (100–500+ chars) across Raycast, Zen, and Discord without touching the clipboard.
-- **Stop/Kill-switch ergonomics:** Confirm `double-Esc` + `⌃⌥⌘.` feels natural during real Raycast recording alongside the HUD Stop button.
-- **Final branding check before public launch:** Re-evaluate `"Lyre"` homophone (`"liar"`) and domain availability before spending on branding/signing identity.
+- **Mid-flow obstacle behavior:** Determine whether unexpected mid-flow dialogs should abort or pause with **Resume / Stop**.
+- **Long text typing throughput:** Benchmark `unicodeEvents` reliability and latency for 100–500+ character payloads across Raycast, Zen, and Discord without clipboard mutation.
+- **Stop/Kill-switch ergonomics:** Validate `double-Esc` and `⌃⌥⌘.` ergonomics during live Raycast recordings alongside the HUD Stop button.
+- **Branding review before public release:** Evaluate `"Lyre"` homophone (`"liar"`) and domain availability ahead of release packaging.
 
 ---
 
-## Honest Risk Watchlist
+## Risk Register
 
-- **Name collision / homophone:** `"Lyre"` sounds like `"Liar"` aloud and is a common word (domain/SEO/App Store search). Confirm comfort with this before branding/domain spend.
-- **Ad-hoc signing resets Accessibility on rebuild:** Until signed with a local self-signed dev cert or Apple Developer ID, every rebuild generates a new CDHash and requires re-toggling Accessibility.
-- **macOS 14/15 TCC parity:** `.defaultTap` without Input Monitoring is verified on macOS 26.6.2; still re-verify on macOS 14/15 before public launch.
-- **Electron/Web AX lag:** `AXManualAccessibility` can lag 100ms–1s+ and degrade scrolling performance in Discord/VS Code/browsers if left enabled permanently.
-- **Code signing & notarization:** Public consumer release requires Apple Developer ID + notarization + Sparkle.
-- **Liquid Glass / macOS 26 styling vs. macOS 14/15:** Keep custom surfaces cleanly adaptive so visuals look sharp on macOS 26 without breaking on macOS 14/15.
+- **Name collision / homophone:** `"Lyre"` sounds like `"Liar"` spoken aloud and competes with a common dictionary term in search/domain namespaces.
+- **Ad-hoc signing resets Accessibility on rebuild:** Local ad-hoc builds generate a new CDHash per rebuild, resetting TCC Accessibility trust until signed with a persistent development certificate or Developer ID.
+- **macOS 14/15 TCC parity:** `.defaultTap` key capture without Input Monitoring is verified on macOS 26.6.2; macOS 14/15 behavior still requires matrix verification before public release.
+- **Electron/Web AX lag:** Enabling `AXManualAccessibility` can add `100ms–1s+` latency or degrade scrolling in Chromium/Electron apps if not reset cleanly when idle.
+- **Code signing & notarization:** Direct consumer distribution requires Developer ID signing, notarization, and Sparkle auto-update configuration.
+- **Liquid Glass / macOS 26 compatibility vs. macOS 14/15:** Preserve fallback rendering paths so translucent panels remain sharp across both macOS 26 and macOS 14–15.

@@ -49,10 +49,11 @@ final class LyreAppModel: ObservableObject {
     }()
     lazy var paletteController = PalettePanelController(model: self)
     lazy var onboardingController = OnboardingWindowController(model: self)
-    lazy var stepEditorController = StepEditorWindowController(model: self)
+    lazy var studioController = StudioWindowController(model: self)
     lazy var textPromptController = TextPromptPanelController(model: self)
     lazy var overlayAlertController = OverlayAlertPanelController(model: self)
     lazy var snagNoticeController = SnagNoticePanelController()
+    private var reopenStudioAfterRecording = false
     lazy var dryRunOverlay: DryRunOverlayController = {
         let controller = DryRunOverlayController()
         controller.onWindowNumbersChanged = { [weak self] numbers in
@@ -225,9 +226,13 @@ final class LyreAppModel: ObservableObject {
         paletteController.toggle()
     }
 
-    func openStepEditor(macroID: UUID) {
+    func openStudio(selecting macroID: UUID? = nil) {
         paletteController.hide(restoreFocus: false)
-        stepEditorController.show(macroID: macroID)
+        studioController.show(selecting: macroID)
+    }
+
+    func openStepEditor(macroID: UUID) {
+        openStudio(selecting: macroID)
     }
 
     func macroHotkeyConflicts(for candidate: HotkeyBinding, excluding macroID: UUID?, targetBundleID: String?) -> [HotkeyConflict] {
@@ -264,7 +269,7 @@ final class LyreAppModel: ObservableObject {
                 reconfigureHotkeys()
                 setMessage("Duplicated \"\(copy.name)\".", isSnag: false)
                 if openInEditor {
-                    stepEditorController.show(macroID: copy.id)
+                    studioController.show(selecting: copy.id)
                 }
             } catch {
                 setMessage(error.localizedDescription, isSnag: true)
@@ -279,10 +284,10 @@ final class LyreAppModel: ObservableObject {
             return
         }
         hotkeys.setSuspended(true)
-        stepEditorController.showRetargetBanner { [weak self] in
+        studioController.showRetargetBanner { [weak self] in
             self?.cancelRetarget(macroID: macroID)
         }
-        let excluded = stepEditorController.retargetBannerQuartzFrame.map { [$0] } ?? []
+        let excluded = studioController.retargetBannerQuartzFrame.map { [$0] } ?? []
         let started = recorder.startSingleClickCapture(
             excludedQuartzFrames: excluded,
             onCaptured: { [weak self] newTarget in
@@ -299,7 +304,7 @@ final class LyreAppModel: ObservableObject {
                     } catch {
                         self.setMessage(error.localizedDescription, isSnag: true)
                     }
-                    self.stepEditorController.hideRetargetBanner(reopenMacroID: macroID)
+                    self.studioController.hideRetargetBanner(reopenMacroID: macroID)
                 }
             },
             onCancel: { [weak self] in
@@ -310,7 +315,7 @@ final class LyreAppModel: ObservableObject {
         )
         if !started {
             hotkeys.setSuspended(false)
-            stepEditorController.hideRetargetBanner(reopenMacroID: macroID)
+            studioController.hideRetargetBanner(reopenMacroID: macroID)
             snagNoticeController.show(message: "Couldn't start target picker — check Accessibility.", severity: .vermilion)
         }
     }
@@ -318,7 +323,7 @@ final class LyreAppModel: ObservableObject {
     func cancelRetarget(macroID: UUID) {
         recorder.cancelCapture()
         hotkeys.setSuspended(false)
-        stepEditorController.hideRetargetBanner(reopenMacroID: macroID)
+        studioController.hideRetargetBanner(reopenMacroID: macroID)
     }
 
     func dryRun(_ macro: LyreMacro) {
@@ -340,11 +345,15 @@ final class LyreAppModel: ObservableObject {
         }
     }
 
-    func startRecording() {
+    func startRecording(reopenStudioAfter: Bool = false) {
         refreshPermissionsOnly()
         if !axTrusted || needsRelaunchForInput {
             onboardingController.show()
             return
+        }
+        reopenStudioAfterRecording = reopenStudioAfter || studioController.isVisible
+        if studioController.isVisible {
+            studioController.hideForRecording()
         }
         paletteController.hide()
         lockSuggestion = nil
@@ -368,6 +377,10 @@ final class LyreAppModel: ObservableObject {
             setMessage("Watching… double-Esc, ⌃⌥⌘., or Stop.", isSnag: false)
         } else {
             hotkeys.setSuspended(false)
+            if reopenStudioAfterRecording {
+                reopenStudioAfterRecording = false
+                studioController.show()
+            }
             setMessage("Couldn't start watching — check Accessibility.", isSnag: true)
         }
     }
@@ -388,6 +401,8 @@ final class LyreAppModel: ObservableObject {
     func stopRecording(trimTrailingEscape: Bool = false) {
         guard isRecording else { return }
         let steps = recorder.stopAndBuildSteps(trimTrailingEscape: trimTrailingEscape)
+        let shouldReopenStudio = reopenStudioAfterRecording
+        reopenStudioAfterRecording = false
         isRecording = false
         isRecordingPaused = false
         secureInputPaused = false
@@ -399,6 +414,9 @@ final class LyreAppModel: ObservableObject {
 
         guard !steps.isEmpty else {
             setMessage("Nothing captured.", isSnag: false)
+            if shouldReopenStudio {
+                studioController.show()
+            }
             return
         }
 
@@ -413,6 +431,9 @@ final class LyreAppModel: ObservableObject {
                 reconfigureHotkeys()
                 sounds.play(.done, choice: preferences.soundChoice(for: .done), enabled: preferences.soundsEnabled)
                 setMessage("\(steps.count) move\(steps.count == 1 ? "" : "s") learned.", isSnag: false)
+                if shouldReopenStudio {
+                    studioController.show(selecting: macro.id)
+                }
             } catch {
                 setMessage(error.localizedDescription, isSnag: true)
             }

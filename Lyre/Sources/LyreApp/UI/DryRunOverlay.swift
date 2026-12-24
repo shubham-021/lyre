@@ -123,7 +123,7 @@ final class DryRunOverlayController {
             return existing
         }
         let state = DryRunDisplayState()
-        let hosting = NSHostingView(rootView: DryRunCanvasView(state: state))
+        let hosting = LyreHostingView(rootView: DryRunCanvasView(state: state))
         let win = NSWindow(
             contentRect: screen.frame,
             styleMask: [.borderless],
@@ -147,6 +147,7 @@ final class DryRunOverlayController {
 
 private struct DryRunCanvasView: View {
     @ObservedObject var state: DryRunDisplayState
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -156,13 +157,26 @@ private struct DryRunCanvasView: View {
                 guard state.beacons.count >= 2 else { return }
                 var path = Path()
                 path.move(to: state.beacons[0].localPoint)
-                for b in state.beacons.dropFirst() {
-                    path.addLine(to: b.localPoint)
+                for idx in 1..<state.beacons.count {
+                    let from = state.beacons[idx - 1].localPoint
+                    let to = state.beacons[idx].localPoint
+                    let dx = to.x - from.x
+                    let dy = to.y - from.y
+                    let dist = hypot(dx, dy)
+                    if dist > 40 {
+                        let lift = min(dist * 0.14, 42)
+                        let mid = CGPoint(x: (from.x + to.x) * 0.5, y: (from.y + to.y) * 0.5)
+                        let normal = CGPoint(x: -dy / dist, y: dx / dist)
+                        let ctrl = CGPoint(x: mid.x + normal.x * lift, y: mid.y + normal.y * lift)
+                        path.addQuadCurve(to: to, control: ctrl)
+                    } else {
+                        path.addLine(to: to)
+                    }
                 }
                 context.stroke(
                     path,
-                    with: .color(LyreTheme.accent.opacity(0.45)),
-                    style: StrokeStyle(lineWidth: 1.75, dash: [6, 5])
+                    with: .color(LyreTheme.accent.opacity(0.5)),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [6, 5])
                 )
             }
 
@@ -172,18 +186,17 @@ private struct DryRunCanvasView: View {
 
             if let text = state.bannerText {
                 HStack(spacing: 8) {
-                    LyreMascotView(state: state.bannerIsIssue ? .snag : .replaying, size: 16)
+                    LyreMascotView(state: state.bannerIsIssue ? .snag : .replaying, size: 17)
                     Text(text)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(
-                    (state.bannerIsIssue ? LyreTheme.amber : Color.black).opacity(0.84),
-                    in: Capsule()
-                )
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background {
+                    GlassPillChipBackground(tint: state.bannerIsIssue ? LyreTheme.amber : nil)
+                }
                 .frame(maxWidth: .infinity, alignment: .top)
                 .padding(.top, 46)
             }
@@ -195,45 +208,57 @@ private struct DryRunCanvasView: View {
 
 private struct DryRunBeaconView: View {
     let beacon: DryRunBeacon
+    @Environment(\.colorScheme) private var colorScheme
     @State private var pulse = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             if beacon.isCurrent {
                 Circle()
-                    .stroke(LyreTheme.accent.opacity(0.55), lineWidth: 2.5)
-                    .frame(width: pulse ? 64 : 28, height: pulse ? 64 : 28)
+                    .stroke(LyreTheme.accent.opacity(0.55), lineWidth: 2.2)
+                    .frame(width: pulse ? 68 : 28, height: pulse ? 68 : 28)
                     .opacity(pulse ? 0 : 0.9)
                     .position(beacon.localPoint)
             }
 
             Circle()
-                .fill(LyreTheme.accent.opacity(beacon.isCurrent ? 0.95 : 0.55))
-                .frame(width: 24, height: 24)
+                .fill(LyreTheme.accent.opacity(beacon.isCurrent ? 0.96 : 0.62))
+                .frame(width: 26, height: 26)
                 .overlay(
                     Text("\(beacon.stepNumber)")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                 )
                 .overlay(
                     Circle()
-                        .stroke(Color.white.opacity(0.85), lineWidth: beacon.isCurrent ? 2 : 1)
+                        .stroke(Color.white.opacity(0.88), lineWidth: beacon.isCurrent ? 2 : 1)
                 )
+                .shadow(color: Color.black.opacity(0.28), radius: 4, y: 2)
                 .position(beacon.localPoint)
 
             if beacon.isCurrent {
-                Text(beacon.tier.map { "\($0): \(beacon.label)" } ?? beacon.label)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.78), in: Capsule())
-                    .offset(x: max(12, beacon.localPoint.x + 18), y: max(12, beacon.localPoint.y - 12))
+                HStack(spacing: 6) {
+                    if let tier = beacon.tier {
+                        Text(tier)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(LyreTheme.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(LyreTheme.accent.opacity(0.16), in: Capsule())
+                    }
+                    Text(beacon.label)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background { GlassPillChipBackground() }
+                .offset(x: max(12, beacon.localPoint.x + 20), y: max(12, beacon.localPoint.y - 14))
             }
         }
         .onAppear {
-            withAnimation(.easeOut(duration: 0.7).repeatForever(autoreverses: false)) {
+            withAnimation(.easeOut(duration: 0.72).repeatForever(autoreverses: false)) {
                 pulse = true
             }
         }

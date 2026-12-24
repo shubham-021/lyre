@@ -32,11 +32,12 @@ final class SnagNoticePanelController {
                 self?.hide()
             }
         )
+        let inset = MaskedPanelFactory.shadowInset
         let content = MaskedPanelFactory.makeContainer(rootView: view, material: .hudWindow, cornerRadius: 16)
 
         if panel == nil {
             let p = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 340, height: 60),
+                contentRect: NSRect(x: 0, y: 0, width: 350 + inset * 2, height: 60 + inset * 2),
                 styleMask: [.nonactivatingPanel, .borderless],
                 backing: .buffered,
                 defer: false
@@ -46,7 +47,7 @@ final class SnagNoticePanelController {
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
             p.isOpaque = false
             p.backgroundColor = .clear
-            p.hasShadow = true
+            p.hasShadow = false
             p.hidesOnDeactivate = false
             self.panel = p
         }
@@ -54,16 +55,18 @@ final class SnagNoticePanelController {
         guard let panel else { return }
         panel.contentView = content
         let fitting = content.fittingSize
-        let width = min(max(fitting.width, 280), 400)
-        let height = min(max(fitting.height, 48), 110)
-        panel.setContentSize(NSSize(width: width, height: height))
+        let cardWidth = min(max(fitting.width - inset * 2, 290), 420)
+        let cardHeight = min(max(fitting.height - inset * 2, 48), 112)
+        panel.setContentSize(NSSize(width: cardWidth + inset * 2, height: cardHeight + inset * 2))
 
         if let screen = NSScreen.main ?? NSScreen.screens.first {
             let v = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: v.maxX - width - 14, y: v.maxY - height - 14))
+            panel.setFrameOrigin(NSPoint(
+                x: v.maxX - cardWidth - 16 - inset,
+                y: v.maxY - cardHeight - 16 - inset
+            ))
         }
         panel.orderFrontRegardless()
-        panel.invalidateShadow()
 
         dismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Int(durationSeconds * 1000)))
@@ -80,19 +83,22 @@ final class SnagNoticePanelController {
 }
 
 private struct SnagNoticeView: View {
-    @Environment(\.colorScheme) private var colorScheme
     let message: String
     let severity: SnagNoticePanelController.Severity
     let actionLabel: String?
     let onAction: () -> Void
     let onDismiss: () -> Void
 
+    private var borderTint: Color {
+        (severity == .vermilion ? LyreTheme.vermilion : LyreTheme.amber).opacity(0.45)
+    }
+
     var body: some View {
         HStack(spacing: 10) {
-            LyreMascotView(state: severity == .vermilion ? .snag : .paused, size: 18)
+            LyreMascotView(state: severity == .vermilion ? .snag : .paused, size: 19)
 
             Text(message)
-                .font(.caption.weight(.medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .lineLimit(3)
@@ -101,28 +107,22 @@ private struct SnagNoticeView: View {
 
             if let actionLabel {
                 Button(actionLabel, action: onAction)
-                    .controlSize(.mini)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(LyreActionButtonStyle(tone: .secondary, size: .mini))
             }
 
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
+                    .frame(width: 20, height: 20)
             }
             .buttonStyle(.plain)
+            .noFocusRing()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(minWidth: 280, maxWidth: 400)
-        .background(LyreTheme.shellTint(for: colorScheme))
-        .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(
-                    (severity == .vermilion ? LyreTheme.vermilion : LyreTheme.amber).opacity(0.5),
-                    lineWidth: 1
-                )
-        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(minWidth: 290, maxWidth: 420)
+        .lyreFloatingShell(cornerRadius: 16, borderColor: borderTint)
+        .focusEffectDisabled(true)
     }
 }

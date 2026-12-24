@@ -14,6 +14,9 @@ killall Lyre 2>/dev/null || true
 rm -rf "$APP_DIR"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$BIN_DIR/LyreApp" "$CONTENTS/MacOS/Lyre"
+if [ -f "$ROOT/Resources/Lyre.icns" ]; then
+    cp "$ROOT/Resources/Lyre.icns" "$CONTENTS/Resources/Lyre.icns"
+fi
 
 cat > "$CONTENTS/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -31,6 +34,8 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
     <key>CFBundleName</key>
     <string>Lyre</string>
     <key>CFBundleDisplayName</key>
+    <string>Lyre</string>
+    <key>CFBundleIconFile</key>
     <string>Lyre</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>

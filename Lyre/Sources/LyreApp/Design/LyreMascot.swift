@@ -123,13 +123,6 @@ struct LyreMascotView: View {
                 CGPoint(x: ox + s * fx + shakeX, y: oy + s * fy)
             }
 
-            if state == .watching {
-                let pulse = (sin(phase * 3.8) + 1.0) * 0.5
-                let inset = s * (0.04 + (1.0 - pulse) * 0.05)
-                let ring = Path(ellipseIn: CGRect(x: ox + inset, y: oy + inset, width: s - inset * 2, height: s - inset * 2))
-                context.stroke(ring, with: .color(LyreTheme.accent.opacity(0.18 + pulse * 0.22)), lineWidth: max(1, s * 0.05))
-            }
-
             var frame = Path()
             frame.move(to: pt(0.24, 0.16))
             frame.addCurve(to: pt(0.28, 0.67), control1: pt(0.10, 0.36), control2: pt(0.15, 0.59))

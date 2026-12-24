@@ -13,12 +13,12 @@ final class RecordingHUDController {
 
     func show() {
         if panel == nil {
-            let hosting = NSHostingView(rootView: RecordingHUDView(model: model))
+            let hosting = LyreHostingView(rootView: RecordingHUDView(model: model))
             hosting.wantsLayer = true
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
 
             let panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 320, height: 64),
+                contentRect: NSRect(x: 0, y: 0, width: 344, height: 64),
                 styleMask: [.nonactivatingPanel, .borderless],
                 backing: .buffered,
                 defer: false
@@ -38,9 +38,9 @@ final class RecordingHUDController {
         guard let panel else { return }
         if let screen = NSScreen.main ?? NSScreen.screens.first {
             let visible = screen.visibleFrame
-            // Align the 3 resting capsules around screen center; hover controls extend right.
-            let x = visible.midX - 116
-            let y = visible.maxY - panel.frame.height - 6
+            // Center the 3 resting capsules; hover controls reveal cleanly to the right.
+            let x = visible.midX - 108
+            let y = visible.maxY - panel.frame.height - 8
             panel.setFrameOrigin(NSPoint(x: x, y: y))
         }
         panel.orderFrontRegardless()
@@ -53,9 +53,9 @@ final class RecordingHUDController {
 
 private struct RecordingHUDView: View {
     @ObservedObject var model: LyreAppModel
-    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovering = false
     @State private var hoveringStop = false
+    @State private var pulseDot = false
     @State private var now = Date()
 
     private let timer = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
@@ -72,13 +72,18 @@ private struct RecordingHUDView: View {
         return "\(mins / 60)h \(mins % 60)m"
     }
 
+    private var activeAppBundleID: String? {
+        guard let lastName = model.liveAppChain.last else { return nil }
+        return NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == lastName })?.bundleIdentifier
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             Button {
                 model.stopRecording()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(hoveringStop ? LyreTheme.vermilion : Color.primary)
                     .frame(width: 42, height: 42)
                     .background {
@@ -87,80 +92,94 @@ private struct RecordingHUDView: View {
                             rimColor: hoveringStop ? LyreTheme.vermilion.opacity(0.65) : nil
                         )
                     }
-                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.16), radius: 8, y: 3)
             }
             .buttonStyle(.plain)
+            .noFocusRing()
             .onHover { hoveringStop = $0 }
             .help("Stop Recording (double-Esc or ⌃⌥⌘.)")
 
             stepRingBadge
 
-            HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: model.secureInputPaused ? "lock.fill" : (model.isRecordingPaused ? "pause.circle" : "clock"))
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(model.secureInputPaused || model.isRecordingPaused ? LyreTheme.amber : .secondary)
-
-                    Text(model.secureInputPaused ? "Paused" : elapsedLabel)
-                        .font(.system(size: 13.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+            HStack(spacing: 7) {
+                if model.secureInputPaused || model.isRecordingPaused {
+                    Image(systemName: model.secureInputPaused ? "lock.fill" : "pause.circle.fill")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(LyreTheme.amber)
+                } else if let bid = activeAppBundleID {
+                    AppIconView(bundleID: bid, size: 15)
+                } else {
+                    Circle()
+                        .fill(LyreTheme.accent)
+                        .frame(width: 7, height: 7)
+                        .opacity(pulseDot ? 1.0 : 0.42)
                 }
 
-                HStack(spacing: 2.5) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        Capsule()
-                            .fill(Color.primary.opacity(0.42))
-                            .frame(width: 1.8, height: 14)
-                    }
-                }
-                .padding(.leading, 4)
+                Text(model.secureInputPaused ? "Paused" : elapsedLabel)
+                    .font(.system(size: 13.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(model.isRecordingPaused || model.secureInputPaused ? LyreTheme.amber : Color.primary)
+                    .lineLimit(1)
             }
             .padding(.horizontal, 14)
             .frame(height: 42)
             .background { GlassCapsuleBackground(material: .hudWindow) }
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.16), radius: 8, y: 3)
             .help(model.liveAppChain.isEmpty ? "Drag to move HUD" : model.liveAppChain.joined(separator: " → "))
 
-            // Hover-only secondary controls keep the resting silhouette strictly 3 pieces.
-            HStack(spacing: 6) {
-                Button {
-                    model.togglePauseRecording()
-                } label: {
-                    Image(systemName: model.isRecordingPaused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 34, height: 34)
-                        .background { GlassCapsuleBackground(material: .hudWindow) }
-                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.14), radius: 6, y: 2)
-                }
-                .buttonStyle(.plain)
-                .help(model.isRecordingPaused ? "Resume" : "Pause")
+            // Hover-only secondary controls mounted conditionally so no ghost glass sits at rest.
+            ZStack(alignment: .leading) {
+                if isHovering {
+                    HStack(spacing: 6) {
+                        Button {
+                            model.togglePauseRecording()
+                        } label: {
+                            Image(systemName: model.isRecordingPaused ? "play.fill" : "pause.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(model.isRecordingPaused ? LyreTheme.amber : Color.primary)
+                                .frame(width: 34, height: 34)
+                                .background {
+                                    GlassCapsuleBackground(material: .hudWindow, shadowRadius: 6, shadowY: 2)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .noFocusRing()
+                        .help(model.isRecordingPaused ? "Resume" : "Pause")
 
-                Button {
-                    model.undoLastRecordedStep()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(model.liveRawCount > 0 ? Color.primary : Color.secondary.opacity(0.45))
-                        .frame(width: 34, height: 34)
-                        .background { GlassCapsuleBackground(material: .hudWindow) }
-                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.14), radius: 6, y: 2)
+                        Button {
+                            model.undoLastRecordedStep()
+                        } label: {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(model.liveRawCount > 0 ? Color.primary : Color.secondary.opacity(0.42))
+                                .frame(width: 34, height: 34)
+                                .background {
+                                    GlassCapsuleBackground(material: .hudWindow, shadowRadius: 6, shadowY: 2)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .noFocusRing()
+                        .disabled(model.liveRawCount == 0)
+                        .help("Undo last event")
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .leading)))
                 }
-                .buttonStyle(.plain)
-                .disabled(model.liveRawCount == 0)
-                .help("Undo last event")
             }
-            .opacity(isHovering ? 1 : 0)
-            .allowsHitTesting(isHovering)
-            .animation(.easeOut(duration: 0.16), value: isHovering)
+            .frame(width: 74, height: 42, alignment: .leading)
         }
         .padding(.horizontal, 10)
-        .frame(width: 320, height: 64, alignment: .leading)
+        .frame(width: 344, height: 64, alignment: .leading)
+        .focusEffectDisabled(true)
         .contentShape(Rectangle())
-        .onHover { isHovering = $0 }
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.16)) {
+                isHovering = hovering
+            }
+        }
         .onReceive(timer) { date in
             now = date
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                pulseDot = true
+            }
         }
         .contextMenu {
             Button(model.isRecordingPaused ? "Resume Recording" : "Pause Recording") {
@@ -179,32 +198,32 @@ private struct RecordingHUDView: View {
 
     private var stepRingBadge: some View {
         let isAmber = model.isRecordingPaused || model.secureInputPaused
-        let ringColor: Color = isAmber ? LyreTheme.amber : Color.primary
-        let progress = min(max(Double(model.liveStepCount) / 8.0, model.liveStepCount == 0 ? 0.16 : 0.25), 0.92)
+        let ringColor: Color = isAmber ? LyreTheme.amber : LyreTheme.accent
+        let progress = min(max(Double(model.liveStepCount) / 8.0, model.liveStepCount == 0 ? 0.14 : 0.25), 0.94)
 
         return ZStack {
-            GlassCapsuleBackground(material: .hudWindow, rimColor: Color.clear)
-
             Circle()
-                .stroke(Color.primary.opacity(0.16), lineWidth: 2.6)
-                .padding(1.5)
+                .stroke(Color.primary.opacity(0.14), lineWidth: 2.5)
+                .padding(2)
 
             Circle()
                 .trim(from: 0, to: progress)
                 .stroke(
                     ringColor,
-                    style: StrokeStyle(lineWidth: 2.6, lineCap: .round)
+                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
-                .padding(1.5)
-                .animation(.easeOut(duration: 0.28), value: progress)
+                .padding(2)
+                .animation(.easeOut(duration: 0.26), value: progress)
 
             Text("\(model.liveStepCount)")
-                .font(.system(size: 14, weight: .semibold, design: .rounded).monospacedDigit())
-                .foregroundStyle(isAmber ? LyreTheme.amber : .primary)
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(isAmber ? LyreTheme.amber : Color.primary)
         }
         .frame(width: 42, height: 42)
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.16), radius: 8, y: 3)
+        .background {
+            GlassCapsuleBackground(material: .hudWindow, rimColor: Color.clear)
+        }
         .help("\(model.liveStepCount) step\(model.liveStepCount == 1 ? "" : "s") captured")
     }
 }

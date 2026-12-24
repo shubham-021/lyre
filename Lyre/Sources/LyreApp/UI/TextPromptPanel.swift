@@ -4,7 +4,6 @@ import SwiftUI
 
 private final class KeyablePromptPanel: NSPanel {
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
 }
 
 @MainActor
@@ -16,6 +15,7 @@ final class TextPromptPanelController: ObservableObject {
     private var localKeyMonitor: Any?
 
     @Published var macroName = ""
+    @Published var appBundleID: String?
     @Published var fields: [PromptFieldItem] = []
 
     struct PromptFieldItem: Identifiable {
@@ -48,39 +48,47 @@ final class TextPromptPanelController: ObservableObject {
         self.previousApp = previousApp
         self.currentMacro = macro
         self.macroName = macro.name
+        self.appBundleID = AppIconProvider.appIdentity(for: macro).bundleID
         self.fields = items
 
-        let panelHeight = CGFloat(min(max(items.count, 1), 5)) * 54 + 126
+        let inset = MaskedPanelFactory.shadowInset
+        let cardWidth: CGFloat = 432
+        let panelHeight = CGFloat(min(max(items.count, 1), 5)) * 62 + 132
         let content = MaskedPanelFactory.makeContainer(
             rootView: TextPromptView(controller: self),
             material: .popover,
-            cornerRadius: 18
+            cornerRadius: 20
         )
 
         if panel == nil {
             let p = KeyablePromptPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 420, height: panelHeight),
+                contentRect: NSRect(x: 0, y: 0, width: cardWidth + inset * 2, height: panelHeight + inset * 2),
                 styleMask: [.nonactivatingPanel, .borderless],
                 backing: .buffered,
                 defer: false
             )
+            p.isFloatingPanel = true
             p.level = .floating
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
             p.isOpaque = false
             p.backgroundColor = .clear
-            p.hasShadow = true
+            p.hasShadow = false
+            p.autorecalculatesKeyViewLoop = false
             self.panel = p
         }
 
         guard let panel else { return }
-        panel.setContentSize(NSSize(width: 420, height: panelHeight))
+        panel.setContentSize(NSSize(width: cardWidth + inset * 2, height: panelHeight + inset * 2))
         panel.contentView = content
         if let screen = NSScreen.main ?? NSScreen.screens.first {
             let v = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: v.midX - 210, y: v.maxY - panelHeight - v.height * 0.18))
+            panel.setFrameOrigin(NSPoint(
+                x: v.midX - (cardWidth + inset * 2) * 0.5,
+                y: v.maxY - panelHeight - v.height * 0.18 - inset
+            ))
         }
+        panel.makeFirstResponder(nil)
         panel.makeKeyAndOrderFront(nil)
-        panel.invalidateShadow()
         NSApp.activate(ignoringOtherApps: true)
         installKeyMonitor()
     }
@@ -148,28 +156,38 @@ private struct TextPromptView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                LyreMascotView(state: .idle, size: 18)
+            HStack(spacing: 10) {
+                if let bid = controller.appBundleID {
+                    AppIconView(bundleID: bid, size: 22)
+                } else {
+                    LyreMascotView(state: .idle, size: 20)
+                }
+
                 Text(controller.macroName)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1)
+
                 Spacer()
+
                 Image(systemName: "text.cursor")
-                    .font(.caption)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(LyreTheme.accent)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
 
-            Divider()
+            Rectangle()
+                .fill(LyreTheme.hairline(for: colorScheme))
+                .frame(height: 1)
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     ForEach($controller.fields) { $field in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 5) {
                             Text(field.label)
-                                .font(.caption2.weight(.medium))
+                                .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.secondary)
+
                             Group {
                                 if field.isSecret {
                                     SecureField("Leave empty to skip", text: $field.value)
@@ -177,44 +195,59 @@ private struct TextPromptView: View {
                                     TextField("Leave empty to skip", text: $field.value)
                                 }
                             }
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .focusEffectDisabled(true)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(LyreTheme.inputFill(for: colorScheme))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(
+                                        focusedFieldID == field.id
+                                            ? LyreTheme.accent.opacity(0.6)
+                                            : LyreTheme.hairline(for: colorScheme),
+                                        lineWidth: 0.85
+                                    )
+                            )
                             .focused($focusedFieldID, equals: field.id)
                         }
                     }
 
                     Text("Clear a field to skip typing it. Your saved default stays unchanged.")
-                        .font(.caption2)
+                        .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                 }
-                .padding(14)
+                .padding(16)
             }
+            .scrollIndicators(.hidden)
 
-            Divider()
+            Rectangle()
+                .fill(LyreTheme.hairline(for: colorScheme))
+                .frame(height: 1)
 
             HStack(spacing: 8) {
                 HStack(spacing: 4) { LyreKeycap("↵"); Text("Run") }
-                    .font(.caption2)
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                 HStack(spacing: 4) { LyreKeycap("Esc"); Text("Cancel") }
-                    .font(.caption2)
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel") { controller.cancel() }
-                    .controlSize(.small)
+                    .buttonStyle(LyreActionButtonStyle(tone: .secondary, size: .small))
                 Button("Run") { controller.submit() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(LyreTheme.accent)
-                    .controlSize(.small)
+                    .buttonStyle(LyreActionButtonStyle(tone: .primary(), size: .small))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
         }
-        .frame(width: 420)
-        .background(LyreTheme.shellTint(for: colorScheme))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(LyreTheme.specularRim(for: colorScheme), lineWidth: 1)
-        }
+        .frame(width: 432)
+        .lyreFloatingShell(cornerRadius: 20)
+        .focusEffectDisabled(true)
         .onAppear {
             if let first = controller.fields.first {
                 focusedFieldID = first.id

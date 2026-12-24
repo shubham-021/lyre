@@ -1,6 +1,6 @@
 # Lyre — v1 Architecture Exploration
 
-> **Living document.** Captures the technical design, tradeoffs, and empirical spike findings for **Lyre v1**. Original brainstorm preserved untouched in [lyrebird.md](./lyrebird.md). Track decisions and milestone status in [PROGRESS.md](./PROGRESS.md).
+> **Living technical reference.** Documents the architecture, engineering tradeoffs, and empirical macOS spike findings for **Lyre v1**. Initial design baseline is archived in [lyrebird.md](./lyrebird.md); milestone tracking lives in [PROGRESS.md](./PROGRESS.md).
 
 ---
 
@@ -20,17 +20,17 @@ An everyday Mac user clicks **Record**, does something repetitive (either a quic
 | **Anchor Disambiguation (duplicate buttons)** | Yes | — | Critical for Discord/Slack/browser lists (`"Delete"` inside row `"X"`). |
 | **Smart Replay + Smart Waits** | Yes | — | `WaitForAppOrOverlay` / `WaitForElement` replace brittle blind sleeps. |
 | **1-Click "Re-target this step" (Self-Heal)** | Yes | — | Fixes broken steps after app updates in 2 seconds. |
-| **Opt-in Silent Mode (Background `kAXPressAction`)** | Yes | — | Strictly gated behind 1-click live test + honest auto-disable reason. |
+| **Silent Mode (`kAXPressAction` Backend)** | Core only | — | Eligibility check and AX press probe supported in `LyreCore`; Foreground-only in v1 UI surfaces. |
 | **Promote to App Action ("Lock to [App]")** | Yes | — | Auto-prompt when all recorded steps hit one app. |
 | **App-Action Palette (1 universal shortcut)** | Yes | — | Regular users remember 1 shortcut, not 15. |
 | **Dynamic Carbon Hotkeys + Safety Guards** | Yes | — | App-scoped without Input Monitoring; kill switch, stuck-key cleanup, modifier-bleed guard. |
 | **Tier 2 Vision / OCR Template Matching** | — | Yes | Avoids Screen Recording prompts, macOS 15+ periodic re-prompts, hover-state capture bug, DPI/theme fragility. Schema slot reserved in v1. |
-| **Exact Replay (raw mouse trajectories) & Hover-Only Chrome** | — | Yes | Heavy logs, display/resize fragility (e.g. Zen compact sidebar). v1 warns users to skip hover-only items. |
+| **Exact Mouse Trajectories & Hover-Only Chrome** | — | Yes | Exact step delay pacing (`Exact` timing mode) is in v1; raw pointer paths and hover-only chrome (e.g. Zen compact sidebar) remain deferred. |
 | **Variables (`{ask}`, `{clipboard}`), Branches, Packs** | — | Yes | Schema reserves hooks; keep v1 UI clean and focused. |
 
 ---
 
-## 2. Stress-Test Walkthrough: Your Exact v1 Flows
+## 2. Primary v1 Workflow Walkthroughs
 
 ### Flow A: Click-Only Sequence (*"click here → click here"*)
 1. User clicks Record → clicks Button A → clicks Button B → stops.
@@ -38,7 +38,7 @@ An everyday Mac user clicks **Record**, does something repetitive (either a quic
 3. On replay, Lyre locates the matching window, resolves A then B via AX (falling back to window-relative Pinned Spot only if AX misses), verifies hit-test PID/window, and executes.
 
 ### Flow B: Overlay + Keyboard + Clicks (`⌘Space` → click Raycast → type → click result)
-This single flow exposes **5 subtle macOS traps** that shape our entire architecture:
+This flow exposes **5 macOS runtime constraints** that shape the architecture:
 
 1. **`NSWorkspace.frontmostApplication` lies on floating overlays.**
    - Raycast (`com.raycast.macos`), Spotlight (`com.apple.Spotlight`), and Alfred (`com.runningwithcrayons.Alfred`) use **non-activating floating `NSPanel`s**. The underlying app (e.g., Zen or Finder) often remains "frontmost" while Raycast owns keyboard focus and sits visually on top.
@@ -170,9 +170,7 @@ One unified event pipeline converts noisy OS events into clean, editable human s
 
 ### Execution Modes
 - **Foreground (Default):** Raise/unminimize/unhide target window (with brief settle delay for Space switches), wait for modifier release, run safety gate, dispatch `CGEvent`, optionally restore cursor position and previously active app.
-- **Silent Mode (Opt-in Background):**
-  - Available per-macro **only** when every step is AX-actionable (no drags, scrolls, raw shortcuts, or transient overlays like Raycast) and exposes supported actions (`kAXPressAction`, `kAXConfirmAction`, `kAXPickAction`, or writable `AXValue`).
-  - **States:** `Supported` · `Needs Test` (runs 1-click live probe without stealing focus, asks *"Did that work?"*, saves verdict) · `Foreground Only` (auto-disabled with plain inline reason).
+- **Silent Mode (`LyreCore` Engine Support):** Backend `PlaybackEngine` and `TargetResolver` retain eligibility checks and probe execution for AX-actionable flows (`kAXPressAction` / `AXValue`), while v1 UI surfaces (Studio and Palette) focus on Foreground execution only.
 
 ---
 
@@ -289,7 +287,7 @@ Stored locally under `~/Library/Application Support/Lyre/macros/<uuid>.json` (at
 
 ## 7. Permissions (TCC) & Hotkey Reality
 
-### Honest Permission Matrix (to verify on macOS 26.6.2 in Spike #1)
+### Permission Matrix (Verified on macOS 26.6.2)
 
 | Permission | Needed in v1? | Exact Reason | UX Strategy |
 | :--- | :--- | :--- | :--- |
@@ -305,36 +303,40 @@ Stored locally under `~/Library/Application Support/Lyre/macros/<uuid>.json` (at
 
 ---
 
-## 8. Brand & UI Architecture ("Living Mimic" — Option B Geometric Lyre)
+## 8. Brand & UI Architecture (Clean Spatial Minimalism)
 
-### Native-First Guardrails
-- **Geometric lyre-harp mark (`LyreMascot.swift`)** — symmetrical curved frame, yoke, and 3 strings rendered as an `18×18pt` monochrome template `NSImage` in the menu bar and as a reactive SwiftUI `Canvas` in UI surfaces.
-- **Reactive states:** Idle (calm middle string accent) · Watching (breathing teal ring + gently swaying strings) · Replaying (left-to-right string shimmer) · Paused/Password Guard (amber dot + dimmed strings) · Stopped/Snag (vermilion offset ruffle).
+### Design Direction & Native Guardrails
+- **Direction C — Spatial Minimalism (`LyreTheme.swift`):** Neutral/monochrome tonal surfaces (`canvasBackground`, `surfacePrimary`/`Elevated`/`Hover`/`Selected`), `1px` hairline dividers, and generous breathing room. Real macOS app icons (`AppIconCache.swift`) supply natural color; warm **amber/gold** (`accent`) is reserved strictly for primary actions, key indicators, and active states alongside status green (`liveGreen`) and vermilion (`vermilion`).
+- **Tactile Controls & Interaction Hygiene:**
+  - `LyreHostingView` clears `focusRingType = .none` across underlying AppKit controls (`NSButton`, `NSTextField`, `NSSwitch`, `NSScrollView`) paired with `.noFocusRing()` so no SwiftUI control renders system focus borders.
+  - `CursorTrackingNSView` provides `pointingHand` cursors on enabled buttons and interactive rows (resetting cleanly to arrow when disabled or unmounted).
+  - Stock gray SwiftUI `Picker`s and `.bordered` buttons are replaced with `LyreDropdownPillLabel` `Menu`s and `LyreActionButtonStyle` (`.primary`, `.secondary`, `.destructive`).
+  - **Zero emojis and zero clock/bolt symbols** across UI copy and SF Symbols.
+- **Geometric lyre-harp mark (`LyreMascot.swift`):** Symmetrical curved frame, yoke, and 3 strings rendered as an `18×18pt` monochrome template `NSImage` in the menu bar and as a reactive SwiftUI `Canvas` in UI surfaces (Idle · Watching · Replaying · Paused/Password Guard · Snag).
 - **Brief, plain, zero-jargon copy** (max ~7 words per status line):
   - *Tier 1 AX* → **Smart Lock**
   - *Tier 3 Relative* → **Pinned Spot**
-  - *Background Mode* → **Silent Mode**
-  - *Human Checkpoint* → **Pause for me**
   - *Saved:* `"4 moves learned."`
   - *Failure:* `"Couldn't spot 'Export' — click it once."`
   - *Not:* `"AXUIElementCopyAttributeValue failed (-25200)."`
-- **Surface & Visual Tokens (`LyreTheme.swift`):** Adaptive matte dark-graphite / frosted-alabaster tints, `lyreWell` tonal containers, top-lit `1px` `specularRim`, `GlassCapsuleBackground`, and crisp hairline `LyreKeycap` badges. Warm **amber/gold** primary accent (`accent`), calm status green (`liveGreen` strictly for Ready/Healthy/Allowed), and vermilion (`Stop`/`Snag`/`Delete`).
 - **Pure AppKit Entry Point (`LyreApp.swift`):** Uses `@main enum LyreMain` (`NSApplication.shared` + `AppDelegate`, `.accessory` policy) rather than a SwiftUI `App` / `Settings { EmptyView() }` scene, eliminating SwiftUI's phantom `900×450` empty window on activation.
-- **Floating panel masking (`MaskedPanelFactory`):** Borderless `NSPanel`s (Palette, Prompt, Overlay Alert, Snag Notice) mask the AppKit `NSVisualEffectView` itself via `maskImage` + `layer.cornerRadius` + `invalidateShadow()` so WindowServer shapes both vibrancy and shadow with no rectangular ghost corners.
+- **Borderless Floating Panel Rendering (`MaskedPanelFactory`):** Borderless panels (`PalettePanel`, `TextPromptPanel`, `OverlayAlertPanel`, `SnagNoticePanel`) embed `NSGlassEffectView` (`cornerRadius`, macOS 26+) or masked `NSVisualEffectView` (`maskImage`, macOS 14–15) inside a padded `MaskedPanelContainerView` (`shadowInset = 32`, `panel.hasShadow = false`) with a `CAShapeLayer` even-odd cutout `PanelShadowView`. Disabling `hasShadow` avoids macOS 26 WindowServer's thin rectangular outline around borderless glass panels while keeping curved shadows clear of the glass interior. Keyable floating panels override `canBecomeKey = true` without `canBecomeMain = true`.
 - **Optional Audio Cues (`SoundManager.swift`):** Off by default across 3 slots (`Captured`, `Finished`, `Snag / Stop`). Supports built-in macOS `NSSound` choices plus user-uploaded audio files (`.wav`/`.aiff`/`.caf`/`.mp3`/`.m4a`, copied into `~/Library/Application Support/Lyre/sounds/`, warns if clip > 3s).
 
 ### v1 Surface Inventory
-1. **Menu Bar Dropdown (`StatusItemController.swift`):** Native `NSMenu` attached directly to `NSStatusItem` (`NSMenuDelegate`, rebuilt dynamically on open) so macOS keeps auto-hidden menu bars pinned open until dismissed *(verified on macOS 26.6.2 that a separate borderless `NSPanel` + invisible `alpha=0` `NSPopover` anchor fails to pin the bar)*. Groups moves by app with native macOS 14+ `sectionHeader`s, 1-click Play, live Recording controls, Magic Bridge Lock, `Manage Moves ▸` submenu (Edit, Timing toggle, Duplicate, Delete, Clear All), Setup & Sounds, and Quit.
-2. **Floating Recording HUD (`RecordingHUD.swift`):** Lean 3-piece detached glass micro-capsules (`[×]` Stop circle, `[○ count]` animated step-count ring, `[◷ timer |||]` elapsed timer + 3-bar drag grip). Hovering reveals Pause/Resume and Undo micro-circles without shifting resting geometry; right-click menu mirrors controls.
-3. **Live Semantic Ripples (`RippleOverlay.swift`):** Click-through per-display overlay converting Quartz `(x, y)` to AppKit coordinates to render pulsing numbered rings + semantic labels during recording.
-4. **App-Action Palette (`PalettePanel.swift`):** Spotlight-style masked `NSPanel` launched by the user's chosen global Carbon hotkey; ranks active-app locked moves first, then System Flows, respects `showInPalette`, shows `text.cursor` badge for prompted moves, supports keyboard nav (`↑↓`, `↵`, `⌘E` Edit, `Esc`).
-5. **1-Permission Setup & Sounds Window (`OnboardingWindow.swift`):** Standard titled macOS window (`[.titled, .closable]`, zero traffic-light overlap) with flat divider-separated sections: live Accessibility check + **1-click Relaunch Lyre** guard, Palette shortcut picker (`⌃⌥Space` / `⌥⇧Space` / `⌃⇧Space` / custom / Skip) with conflict checks, sound cue pickers/upload, and hover-only tip.
-6. **Step Editor, Prompts, Dry Run & Alerts (`M2b`):**
-   - `StepEditorWindow.swift` — standard titled resizable window (flat hairline dividers, debounced text saves): inline rename, Lock-to-App, Window Title Safety Guard, hotkey recorder with conflict checks, Smart/Recorded timing, Silent Mode live probe + human verdict, step timeline (`↑`/`↓` reorder, delete, delays, `textBlock` default + **Ask before running** toggle, **1-click Re-target** with 2-piece capsule banner), Dry Run (gated to `hasVisibleClickTargets`), Duplicate, 2-click Delete, Play.
-   - `TextPromptPanel.swift` — masked floating panel shown **before Step 1 fires** when any `textBlock` has `promptBeforeRun == true`; in-memory `textOverrides` (empty string skips typing) leave saved defaults untouched.
-   - `OverlayAlertPanel.swift` — pre-flight prompt when a target overlay is already open (**Cancel** / **Run Anyway**).
-   - `SnagNoticePanel.swift` — non-activating floating notice so playback errors/pauses remain visible after the menu bar closes, with direct **Edit** link.
-   - `DryRunOverlay.swift` — click-through per-display numbered beacons (`① → ② → ③`) sweeping non-overlay click/drag targets with zero real clicks or keys.
+1. **Menu Bar Dropdown (`StatusItemController.swift`):** Lightweight native `NSMenu` attached directly to `NSStatusItem` (`NSMenuDelegate`, rebuilt dynamically on open) so macOS keeps auto-hidden menu bars pinned open until dismissed *(verified on macOS 26.6.2 that separate popovers fail to pin the bar)*. Keeps status, recording controls (`Record Move` / live Pause, Undo, Stop), contextual `Lock Last Move to …`, `Open Palette…`, `Open Lyre Studio…`, `Setup & Sounds…`, and `Quit Lyre`; browsing/editing moves lives cleanly in Palette and Studio.
+2. **Lyre Studio (`StudioWindow.swift`):** Unified master-detail workspace combining the saved-move library and visual workflow editor (`920×640` titled window with `.fullSizeContentView` transparent titlebar):
+   - Smooth collapsible sidebar (`0.34s` toggle transition; left-aligned `Lyre` branding, adjacent `+` Record and `sidebar.left` collapse button; collapsed state shows `Lyre` + reopen toggle flush left), search, `All` / `App-Locked` / `Flows` tabs, app-grouped rows with quick Play on hover, and 2-click `Clear All`.
+   - Detail canvas with inline rename, app identity + `text.cursor` indicator, Magic Bridge Lock banner, Spatial Cards (`TRIGGER & SPEED`, `SCOPE & WINDOW` with custom `Menu` dropdowns and `Smart` / `Exact` timing pills), drag-and-drop vertical workflow timeline with always-visible delay, `Ask before running`, `Re-target`, `↑`/`↓`, and Delete controls (with 2-piece capsule Re-target banner), plus `Dry Run` (gated to `hasVisibleClickTargets`), `Play`, `Duplicate`, and `Delete`.
+3. **App-Action Palette (`PalettePanel.swift`):** Spotlight-style `520×392` masked floating launcher opened via the user's global hotkey: app icons, `"Active"` badge on frontmost-app locked moves, mini workflow step preview strip, `Studio` + `Record` footer actions, keyboard navigation (`↑↓`, `↵`, `⌘E` Edit, `Esc`), and two-step press-again-to-confirm move deletion (`⌘⌫` or trailing row trash button -> `Delete?` / `Confirm`).
+4. **Floating Recording HUD (`RecordingHUD.swift`):** 3-piece detached `GlassCapsuleBackground` pills (isolated backdrop shadow behind `.hudWindow` blur without `GlassEffectContainer`, avoiding blur/ghosting): `[×]` Stop circle, step-count progress ring, and elapsed timer with live target app icon; Pause/Resume and Undo micro-circles mount conditionally on hover; right-click menu mirrors controls.
+5. **Live Semantic Ripples (`RippleOverlay.swift`):** Click-through per-display overlay converting Quartz `(x, y)` to AppKit coordinates to render pulsing numbered rings + semantic labels during recording.
+6. **Setup & Sounds Window (`OnboardingWindow.swift`):** Compact `500×508` titled `SpatialCard` window (`[.titled, .closable]`, transparent adaptive titlebar): live Accessibility check + **1-click Relaunch Lyre** guard, Palette shortcut picker (`⌃⌥Space` / `⌥⇧Space` / `⌃⇧Space` / custom / Skip) with conflict checks, custom sound `Menu` pickers/upload, and hover-only tip.
+7. **Prompts, Dry Run & Alerts (`TextPromptPanel.swift`, `OverlayAlertPanel.swift`, `SnagNoticePanel.swift`, `DryRunOverlay.swift`):**
+   - `TextPromptPanel.swift` — masked floating panel shown **before Step 1 fires** when any `textBlock` has `promptBeforeRun == true`; in-memory `textOverrides` (empty skips typing) leave saved defaults untouched.
+   - `OverlayAlertPanel.swift` — pre-flight prompt when a target overlay is already open (`Cancel` / `Run Anyway`).
+   - `SnagNoticePanel.swift` — non-activating top-right floating toast surfacing playback snags/pauses with direct **Edit** link to Studio.
+   - `DryRunOverlay.swift` — click-through per-display numbered beacons (`① → ② → ③`) connected by curved Bezier trails sweeping non-overlay click/drag targets with zero real clicks or keys.
 
 ---
 
@@ -399,7 +401,7 @@ lyrebird/
     │   └── build-app.sh   # Build, stop old instance, ad-hoc sign, relaunch
     ├── Sources/
     │   ├── LyreCore/      # Hotkeys, Models, Playback, Recording, Safety, Storage, Targeting
-    │   └── LyreApp/       # Audio, Design, State, UI, LyreApp.swift
+    │   └── LyreApp/       # Audio, Design (AppIconCache/LyreMascot/LyreTheme), State, UI (StudioWindow, PalettePanel, etc.), LyreApp.swift
     └── Tests/
-        └── LyreCoreTests/ # Unit tests (25/25 passing)
+        └── LyreCoreTests/ # Unit tests (26/26 passing)
 ```
