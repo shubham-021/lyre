@@ -237,6 +237,24 @@ public final class RecorderEngine: @unchecked Sendable {
         onLiveEvent?(info)
     }
 
+    /// Clears captured events to restart recording from zero without tearing down the event tap.
+    /// Advancing `sessionID` drops any pre-reset in-flight `workerQueue` AX lookups.
+    public func resetCapturedSteps() {
+        stateLock.lock()
+        guard state != .idle else {
+            stateLock.unlock()
+            return
+        }
+        sessionID &+= 1
+        rawEntries = []
+        activeDragStart = nil
+        lastEscTime = nil
+        state = .recording
+        let info = buildLiveInfoLocked(ripplePoint: nil, rippleLabel: nil, isSecure: IsSecureEventInputEnabled())
+        stateLock.unlock()
+        onLiveEvent?(info)
+    }
+
     @discardableResult
     public func stopAndBuildSteps(trimTrailingEscape: Bool = false) -> [MacroStep] {
         stateLock.lock()

@@ -72,7 +72,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             let undoItem = makeItem(title: "Undo Last Event", symbol: "arrow.uturn.backward", action: #selector(undoLast))
             undoItem.isEnabled = model.liveRawCount > 0
             menu.addItem(undoItem)
-            menu.addItem(makeItem(title: "Stop Recording", symbol: "stop.circle.fill", action: #selector(stopRecording)))
+            menu.addItem(makeItem(title: "Reset Recording", symbol: "arrow.counterclockwise", action: #selector(resetRecording)))
+
+            let saveItem = makeItem(title: "Save Recording", symbol: "checkmark.circle.fill", action: #selector(stopRecording))
+            saveItem.keyEquivalent = "."
+            saveItem.keyEquivalentModifierMask = [.control, .option, .command]
+            menu.addItem(saveItem)
+
+            menu.addItem(makeItem(title: "Discard Recording", symbol: "xmark.circle", action: #selector(discardRecording)))
         } else {
             let recordItem = makeItem(title: "Record Move", symbol: "record.circle", action: #selector(startRecording))
             recordItem.isEnabled = model.axTrusted && !model.needsRelaunchForInput
@@ -115,6 +122,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func stopRecording() {
         DispatchQueue.main.async { [weak self] in self?.model.stopRecording() }
+    }
+
+    @objc private func resetRecording() {
+        DispatchQueue.main.async { [weak self] in self?.model.resetRecording() }
+    }
+
+    @objc private func discardRecording() {
+        DispatchQueue.main.async { [weak self] in self?.model.discardRecording() }
     }
 
     @objc private func togglePause() {

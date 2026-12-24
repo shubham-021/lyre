@@ -30,6 +30,7 @@ public enum HotkeyConflictChecker {
         (HotkeyBinding(keyCode: 13, modifiers: [.command]), "Close Window (⌘W)"),
         (HotkeyBinding(keyCode: 4, modifiers: [.command]), "Hide App (⌘H)"),
         (HotkeyBinding(keyCode: 6, modifiers: [.command]), "Undo (⌘Z)"),
+        (LyreConstants.recordHotkey, "Lyre Record / Emergency Stop (⌃⌥⌘.)"),
     ]
 
     public static func conflicts(
@@ -86,6 +87,7 @@ public enum HotkeyConflictChecker {
 public final class HotkeyManager: @unchecked Sendable {
     public enum Action: Sendable {
         case openPalette
+        case toggleRecording
         case runMacro(UUID)
     }
 
@@ -165,18 +167,34 @@ public final class HotkeyManager: @unchecked Sendable {
 
     public func setSuspended(_ isSuspended: Bool) {
         lock.lock()
+        let changed = suspended != isSuspended
         suspended = isSuspended
         lock.unlock()
+        guard changed else { return }
+
+        // Unregister Carbon hotkeys while suspended so recording captures user shortcuts cleanly
+        // and CGEventTap emergency chords (⌃⌥⌘.) aren't swallowed upstream.
+        if Thread.isMainThread {
+            refreshRegistrations(frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.refreshRegistrations(frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+            }
+        }
     }
 
     public func refreshRegistrations(frontmostBundleID: String?) {
         unregisterAll()
 
         lock.lock()
+        let isSuspended = suspended
         let macros = allMacros
         let palette = paletteHotkey
         lock.unlock()
 
+        guard !isSuspended else { return }
+
+        register(binding: LyreConstants.recordHotkey, action: .toggleRecording)
         if let palette {
             register(binding: palette, action: .openPalette)
         }

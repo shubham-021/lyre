@@ -145,12 +145,15 @@ final class LyreAppModel: ObservableObject {
         }
 
         hotkeys.install()
+        reconfigureHotkeys()
         hotkeys.onTrigger = { [weak self] action in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 switch action {
                 case .openPalette:
                     self.paletteController.toggle()
+                case .toggleRecording:
+                    self.toggleRecordingFromShortcut()
                 case .runMacro(let id):
                     if let m = self.macros.first(where: { $0.id == id }) {
                         self.play(m)
@@ -398,19 +401,44 @@ final class LyreAppModel: ObservableObject {
         recorder.undoLastStep()
     }
 
+    func toggleRecordingFromShortcut() {
+        if isRecording {
+            stopRecording()
+        } else if !isReplaying {
+            startRecording()
+        }
+    }
+
+    func resetRecording() {
+        guard isRecording else { return }
+        isRecordingPaused = false
+        secureInputPaused = false
+        liveRawCount = 0
+        liveStepCount = 0
+        liveAppChain = []
+        rippleCounter = 0
+        lockSuggestion = nil
+        recordingStartedAt = Date()
+        recordingPausedAt = nil
+        recordingAccumulatedPause = 0
+        recorder.resetCapturedSteps()
+        setMessage("Recording reset — start again.", isSnag: false)
+    }
+
+    func discardRecording() {
+        guard isRecording else { return }
+        _ = recorder.stopAndBuildSteps(trimTrailingEscape: false)
+        let shouldReopenStudio = finishRecordingSession()
+        setMessage("Recording discarded.", isSnag: false)
+        if shouldReopenStudio {
+            studioController.show()
+        }
+    }
+
     func stopRecording(trimTrailingEscape: Bool = false) {
         guard isRecording else { return }
         let steps = recorder.stopAndBuildSteps(trimTrailingEscape: trimTrailingEscape)
-        let shouldReopenStudio = reopenStudioAfterRecording
-        reopenStudioAfterRecording = false
-        isRecording = false
-        isRecordingPaused = false
-        secureInputPaused = false
-        recordingStartedAt = nil
-        recordingPausedAt = nil
-        recordingAccumulatedPause = 0
-        hudController.hide()
-        hotkeys.setSuspended(false)
+        let shouldReopenStudio = finishRecordingSession()
 
         guard !steps.isEmpty else {
             setMessage("Nothing captured.", isSnag: false)
@@ -440,6 +468,24 @@ final class LyreAppModel: ObservableObject {
         }
     }
 
+    private func finishRecordingSession() -> Bool {
+        let shouldReopenStudio = reopenStudioAfterRecording
+        reopenStudioAfterRecording = false
+        isRecording = false
+        isRecordingPaused = false
+        secureInputPaused = false
+        recordingStartedAt = nil
+        recordingPausedAt = nil
+        recordingAccumulatedPause = 0
+        liveRawCount = 0
+        liveStepCount = 0
+        liveAppChain = []
+        rippleCounter = 0
+        hudController.hide()
+        hotkeys.setSuspended(false)
+        return shouldReopenStudio
+    }
+
     func lockLastMacro(to suggestion: AppLockSuggestion) {
         guard let id = lastSavedMacroID, var m = macros.first(where: { $0.id == id }) else { return }
         m.scope.kind = .appAction
@@ -458,6 +504,10 @@ final class LyreAppModel: ObservableObject {
         guard !trimmed.isEmpty, var m = macros.first(where: { $0.id == id }) else { return }
         guard m.name != trimmed else { return }
         m.name = trimmed
+        m.updatedAt = Date()
+        if let idx = macros.firstIndex(where: { $0.id == id }) {
+            macros[idx] = m
+        }
         Task {
             do {
                 try await store.save(m)

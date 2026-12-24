@@ -77,6 +77,10 @@ final class StudioWindowController: NSObject, NSWindowDelegate {
         state.stopHotkeyCapture()
     }
 
+    func resignFieldFocus() {
+        window?.makeFirstResponder(nil)
+    }
+
     func windowWillClose(_ notification: Notification) {
         state.stopHotkeyCapture()
     }
@@ -775,6 +779,7 @@ private struct StudioDetailView: View {
     @State private var confirmDelete = false
     @State private var debouncedSaveTask: Task<Void, Never>?
     @State private var draggingStepID: UUID?
+    @FocusState private var isNameFocused: Bool
 
     var body: some View {
         Group {
@@ -789,6 +794,8 @@ private struct StudioDetailView: View {
         .onChange(of: model.retargetRevision) { _, _ in syncFromModel() }
         .onChange(of: macroID) { _, _ in
             flushPendingSave()
+            isNameFocused = false
+            controller.resignFieldFocus()
             state.stopHotkeyCapture()
             confirmDelete = false
             syncFromModel()
@@ -876,7 +883,13 @@ private struct StudioDetailView: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 19, weight: .semibold))
                     .focusEffectDisabled(true)
+                    .focused($isNameFocused)
                     .onSubmit { commitName(macro) }
+                    .onChange(of: isNameFocused) { _, focused in
+                        if !focused, draft?.id == macroID, let binding = draftBinding {
+                            saveTrimmedName(binding)
+                        }
+                    }
 
                     HStack(spacing: 8) {
                         if m.health.failureCount > 0 {
@@ -1045,15 +1058,25 @@ private struct StudioDetailView: View {
         }
     }
 
-    private func commitName(_ macro: Binding<LyreMacro>) {
+    private func saveTrimmedName(_ macro: Binding<LyreMacro>) {
+        debouncedSaveTask?.cancel()
+        debouncedSaveTask = nil
         let trimmed = macro.wrappedValue.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        if trimmed.isEmpty {
             syncFromModel()
-            return
+        } else if trimmed != macro.wrappedValue.name || model.macros.first(where: { $0.id == macro.wrappedValue.id })?.name != trimmed {
+            var copy = macro.wrappedValue
+            copy.name = trimmed
+            macro.wrappedValue = copy
         }
-        var copy = macro.wrappedValue
-        copy.name = trimmed
-        macro.wrappedValue = copy
+    }
+
+    private func commitName(_ macro: Binding<LyreMacro>) {
+        saveTrimmedName(macro)
+        isNameFocused = false
+        DispatchQueue.main.async {
+            controller.resignFieldFocus()
+        }
     }
 
     // MARK: - Spatial Cards
@@ -1334,7 +1357,10 @@ private struct StudioDetailView: View {
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .strokeBorder(LyreTheme.hairline(for: colorScheme), lineWidth: 0.75)
                             )
-                            .onSubmit { flushPendingSave() }
+                            .onSubmit {
+                                flushPendingSave()
+                                DispatchQueue.main.async { controller.resignFieldFocus() }
+                            }
 
                             Toggle("Strict", isOn: Binding(
                                 get: { macro.wrappedValue.scope.windowRule.strictGuard },

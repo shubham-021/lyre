@@ -18,7 +18,10 @@ final class PalettePanelController: ObservableObject {
     @Published var searchText = ""
     @Published var selectedIndex = 0
     @Published var pendingDeleteMacroID: UUID?
+    @Published var renamingMacroID: UUID?
+    @Published var renameDraft = ""
     @Published var focusRevision = 0
+    @Published var renameFocusRevision = 0
     @Published var scrollRevision = 0
 
     init(model: LyreAppModel) {
@@ -64,6 +67,8 @@ final class PalettePanelController: ObservableObject {
         searchText = ""
         selectedIndex = 0
         pendingDeleteMacroID = nil
+        renamingMacroID = nil
+        renameDraft = ""
         scrollRevision &+= 1
 
         let inset = MaskedPanelFactory.shadowInset
@@ -109,6 +114,8 @@ final class PalettePanelController: ObservableObject {
 
     func hide(restoreFocus: Bool = false) {
         pendingDeleteMacroID = nil
+        renamingMacroID = nil
+        renameDraft = ""
         removeKeyMonitor()
         panel?.orderOut(nil)
         if restoreFocus {
@@ -139,13 +146,47 @@ final class PalettePanelController: ObservableObject {
         }
     }
 
-    func editSelected() {
+    func beginRenameSelected() {
         let list = filteredMacros
         guard !list.isEmpty else { return }
         let idx = min(max(selectedIndex, 0), list.count - 1)
-        let macroID = list[idx].id
-        hide(restoreFocus: false)
-        model.openStepEditor(macroID: macroID)
+        beginRename(macroID: list[idx].id)
+    }
+
+    func beginRename(macroID: UUID) {
+        let list = filteredMacros
+        guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
+        pendingDeleteMacroID = nil
+        selectedIndex = idx
+        renameDraft = list[idx].name
+        renamingMacroID = macroID
+        scrollRevision &+= 1
+        renameFocusRevision &+= 1
+    }
+
+    func commitRename() {
+        guard let macroID = renamingMacroID else { return }
+        let draft = renameDraft
+        renamingMacroID = nil
+        renameDraft = ""
+        model.renameMacro(id: macroID, to: draft)
+        let list = filteredMacros
+        if let newIdx = list.firstIndex(where: { $0.id == macroID }) {
+            selectedIndex = newIdx
+        } else if !list.isEmpty {
+            selectedIndex = min(max(selectedIndex, 0), list.count - 1)
+        } else {
+            selectedIndex = 0
+        }
+        scrollRevision &+= 1
+        focusRevision &+= 1
+    }
+
+    func cancelRename() {
+        guard renamingMacroID != nil else { return }
+        renamingMacroID = nil
+        renameDraft = ""
+        focusRevision &+= 1
     }
 
     func triggerDeleteSelected() {
@@ -156,6 +197,9 @@ final class PalettePanelController: ObservableObject {
     }
 
     func triggerDelete(macroID: UUID) {
+        if renamingMacroID != nil {
+            cancelRename()
+        }
         let list = filteredMacros
         guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
         selectedIndex = idx
@@ -174,8 +218,30 @@ final class PalettePanelController: ObservableObject {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isVisible else { return event }
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-            if event.keyCode == 14 && mods == .command {
-                self.editSelected()
+
+            if self.renamingMacroID != nil {
+                // Allow active IME composition to commit marked text before handling Return/Esc.
+                if let inputClient = self.panel?.firstResponder as? NSTextInputClient,
+                   inputClient.hasMarkedText() {
+                    return event
+                }
+                if event.keyCode == 15 && mods == .command {
+                    return nil
+                }
+                switch event.keyCode {
+                case 53:
+                    self.cancelRename()
+                    return nil
+                case 36, 76:
+                    self.commitRename()
+                    return nil
+                default:
+                    return event
+                }
+            }
+
+            if event.keyCode == 15 && mods == .command {
+                self.beginRenameSelected()
                 return nil
             }
             if (event.keyCode == 51 || event.keyCode == 117) && mods == .command && !self.filteredMacros.isEmpty {
@@ -230,10 +296,15 @@ final class PalettePanelController: ObservableObject {
 }
 
 private struct PaletteView: View {
+    private enum FocusTarget: Hashable {
+        case search
+        case rename(UUID)
+    }
+
     @ObservedObject var model: LyreAppModel
     @ObservedObject var controller: PalettePanelController
     @Environment(\.colorScheme) private var colorScheme
-    @FocusState private var searchFocused: Bool
+    @FocusState private var focusedField: FocusTarget?
 
     var body: some View {
         let items = controller.filteredMacros
@@ -249,8 +320,10 @@ private struct PaletteView: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 15.5, weight: .regular))
                     .focusEffectDisabled(true)
-                    .focused($searchFocused)
+                    .focused($focusedField, equals: .search)
                     .onChange(of: controller.searchText) { _, _ in
+                        controller.renamingMacroID = nil
+                        controller.renameDraft = ""
                         controller.selectedIndex = 0
                         controller.pendingDeleteMacroID = nil
                         controller.scrollRevision &+= 1
@@ -332,76 +405,182 @@ private struct PaletteView: View {
                 .fill(LyreTheme.hairline(for: colorScheme))
                 .frame(height: 1)
 
-            let selectedConfirmingDelete = selectedMacro.map { controller.pendingDeleteMacroID == $0.id } ?? false
-            HStack(spacing: 8) {
-                HStack(spacing: 4) { LyreKeycap("↵"); Text("Run") }
-                    .fixedSize()
-                HStack(spacing: 4) { LyreKeycap("⌘E"); Text("Edit") }
-                    .fixedSize()
-
-                Button {
-                    controller.triggerDeleteSelected()
-                } label: {
-                    HStack(spacing: 4) {
-                        LyreKeycap("⌘⌫")
-                        Text(selectedConfirmingDelete ? "Confirm" : "Delete")
-                            .foregroundStyle(selectedConfirmingDelete ? LyreTheme.vermilion : .secondary)
-                            .fontWeight(selectedConfirmingDelete ? .semibold : .regular)
-                    }
-                    .fixedSize()
-                }
-                .buttonStyle(.plain)
-                .disabled(selectedMacro == nil)
-                .noFocusRing()
-                .help(selectedConfirmingDelete ? "Press again to delete selected move" : "Delete selected move (press again to confirm)")
-
-                HStack(spacing: 4) { LyreKeycap("↑↓"); Text("Move") }
-                    .fixedSize()
-                HStack(spacing: 4) { LyreKeycap("Esc"); Text(controller.pendingDeleteMacroID != nil ? "Cancel" : "Close") }
-                    .fixedSize()
-                Spacer(minLength: 4)
-                Button {
-                    controller.hide(restoreFocus: false)
-                    model.openStudio()
-                } label: {
-                    Text("Studio")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+            if controller.renamingMacroID != nil {
+                HStack(spacing: 10) {
+                    Button {
+                        controller.commitRename()
+                    } label: {
+                        HStack(spacing: 4) {
+                            LyreKeycap("↵")
+                            Text("Save")
+                                .foregroundStyle(LyreTheme.accent)
+                                .fontWeight(.medium)
+                        }
                         .fixedSize()
-                }
-                .buttonStyle(.plain)
-                .noFocusRing()
-
-                Button {
-                    controller.hide(restoreFocus: true)
-                    model.startRecording()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "record.circle")
-                            .font(.system(size: 10.5))
-                        Text("Record")
-                            .font(.system(size: 11, weight: .semibold))
                     }
-                    .foregroundStyle(LyreTheme.accent)
-                    .fixedSize()
+                    .buttonStyle(.plain)
+                    .noFocusRing()
+                    .pointingHandCursor()
+
+                    Button {
+                        controller.cancelRename()
+                    } label: {
+                        HStack(spacing: 4) {
+                            LyreKeycap("Esc")
+                            Text("Cancel")
+                        }
+                        .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .noFocusRing()
+                    .pointingHandCursor()
+
+                    Spacer(minLength: 4)
+
+                    Text("Renaming move…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .noFocusRing()
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+            } else {
+                let selectedConfirmingDelete = selectedMacro.map { controller.pendingDeleteMacroID == $0.id } ?? false
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) { LyreKeycap("↵"); Text("Run") }
+                        .fixedSize()
+
+                    Button {
+                        controller.beginRenameSelected()
+                    } label: {
+                        HStack(spacing: 4) {
+                            LyreKeycap("⌘R")
+                            Text("Rename")
+                        }
+                        .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(selectedMacro == nil)
+                    .noFocusRing()
+                    .pointingHandCursor(enabled: selectedMacro != nil)
+                    .help("Rename selected move (⌘R)")
+
+                    Button {
+                        controller.triggerDeleteSelected()
+                    } label: {
+                        HStack(spacing: 4) {
+                            LyreKeycap("⌘⌫")
+                            Text(selectedConfirmingDelete ? "Confirm" : "Delete")
+                                .foregroundStyle(selectedConfirmingDelete ? LyreTheme.vermilion : .secondary)
+                                .fontWeight(selectedConfirmingDelete ? .semibold : .regular)
+                        }
+                        .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(selectedMacro == nil)
+                    .noFocusRing()
+                    .pointingHandCursor(enabled: selectedMacro != nil)
+                    .help(selectedConfirmingDelete ? "Press again to delete selected move" : "Delete selected move (press again to confirm)")
+
+                    HStack(spacing: 4) { LyreKeycap("↑↓"); Text("Move") }
+                        .fixedSize()
+                    HStack(spacing: 4) { LyreKeycap("Esc"); Text(controller.pendingDeleteMacroID != nil ? "Cancel" : "Close") }
+                        .fixedSize()
+                    Spacer(minLength: 4)
+                    Button {
+                        controller.hide(restoreFocus: false)
+                        model.openStudio()
+                    } label: {
+                        Text("Studio")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .noFocusRing()
+                    .pointingHandCursor()
+
+                    Button {
+                        controller.hide(restoreFocus: true)
+                        model.startRecording()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "record.circle")
+                                .font(.system(size: 10.5))
+                            Text("Record")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(LyreTheme.accent)
+                        .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .noFocusRing()
+                    .pointingHandCursor()
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
             }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
         }
         .frame(width: 520, height: 392)
         .lyreFloatingShell(cornerRadius: 20)
         .focusEffectDisabled(true)
         .animation(.easeOut(duration: 0.14), value: controller.pendingDeleteMacroID)
         .onAppear {
-            DispatchQueue.main.async { searchFocused = true }
+            DispatchQueue.main.async { focusedField = .search }
         }
         .onChange(of: controller.focusRevision) { _, _ in
-            DispatchQueue.main.async { searchFocused = true }
+            DispatchQueue.main.async { focusedField = .search }
+        }
+        .onChange(of: controller.renameFocusRevision) { _, _ in
+            guard let macroID = controller.renamingMacroID else { return }
+            let initialDraft = controller.renameDraft
+            DispatchQueue.main.async {
+                guard controller.renamingMacroID == macroID else { return }
+                focusedField = .rename(macroID)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+                    guard controller.renamingMacroID == macroID,
+                          focusedField == .rename(macroID),
+                          controller.renameDraft == initialDraft
+                    else { return }
+                    NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+                }
+            }
+        }
+        .onChange(of: focusedField) { oldValue, newValue in
+            if case .rename = oldValue, newValue == .search, controller.renamingMacroID != nil {
+                controller.cancelRename()
+            }
+        }
+    }
+
+    private func paletteRowIcon(
+        identity: (bundleID: String?, name: String, isLocked: Bool),
+        macro: LyreMacro,
+        isAppMatch: Bool
+    ) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            AppIconView(
+                bundleID: identity.bundleID,
+                size: 24,
+                isSystemFlow: !identity.isLocked && identity.bundleID == nil
+            )
+            if isAppMatch {
+                Circle()
+                    .fill(LyreTheme.liveGreen)
+                    .frame(width: 7, height: 7)
+                    .overlay(Circle().stroke(Color.black.opacity(0.35), lineWidth: 0.75))
+                    .offset(x: 2, y: 2)
+            } else if macro.health.failureCount > 0 {
+                Circle()
+                    .fill(LyreTheme.vermilion)
+                    .frame(width: 7, height: 7)
+                    .overlay(Circle().stroke(Color.black.opacity(0.35), lineWidth: 0.75))
+                    .offset(x: 2, y: 2)
+            }
         }
     }
 
@@ -409,118 +588,160 @@ private struct PaletteView: View {
         let identity = AppIconProvider.appIdentity(for: macro)
         let isAppMatch = macro.scope.lockedBundleID != nil && macro.scope.lockedBundleID == controller.activeAppBundleID
         let isConfirmingDelete = controller.pendingDeleteMacroID == macro.id
+        let isRenaming = controller.renamingMacroID == macro.id
+        let isRenameValid = !controller.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         return HStack(spacing: 8) {
-            Button {
-                controller.run(macro: macro)
-            } label: {
+            if isRenaming {
                 HStack(spacing: 11) {
-                    ZStack(alignment: .bottomTrailing) {
-                        AppIconView(
-                            bundleID: identity.bundleID,
-                            size: 24,
-                            isSystemFlow: !identity.isLocked && identity.bundleID == nil
-                        )
-                        if isAppMatch {
-                            Circle()
-                                .fill(LyreTheme.liveGreen)
-                                .frame(width: 7, height: 7)
-                                .overlay(Circle().stroke(Color.black.opacity(0.35), lineWidth: 0.75))
-                                .offset(x: 2, y: 2)
-                        } else if macro.health.failureCount > 0 {
-                            Circle()
-                                .fill(LyreTheme.vermilion)
-                                .frame(width: 7, height: 7)
-                                .overlay(Circle().stroke(Color.black.opacity(0.35), lineWidth: 0.75))
-                                .offset(x: 2, y: 2)
-                        }
-                    }
+                    paletteRowIcon(identity: identity, macro: macro, isAppMatch: isAppMatch)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(macro.name)
-                                .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-
-                            if isAppMatch {
-                                Text("Active")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(LyreTheme.liveGreen)
-                                    .padding(.horizontal, 5.5)
-                                    .padding(.vertical, 1.5)
-                                    .background(
-                                        Capsule()
-                                            .fill(LyreTheme.liveGreen.opacity(colorScheme == .dark ? 0.16 : 0.11))
-                                    )
+                        TextField("Move name…", text: $controller.renameDraft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .focusEffectDisabled(true)
+                            .focused($focusedField, equals: .rename(macro.id))
+                            .onSubmit {
+                                controller.commitRename()
                             }
-                        }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(LyreTheme.inputFill(for: colorScheme))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(LyreTheme.accent.opacity(0.65), lineWidth: 0.75)
+                            )
 
                         Text(subtitle(for: macro, isAppMatch: isAppMatch))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
+                }
+            } else {
+                Button {
+                    controller.run(macro: macro)
+                } label: {
+                    HStack(spacing: 11) {
+                        paletteRowIcon(identity: identity, macro: macro, isAppMatch: isAppMatch)
 
-                    Spacer(minLength: 6)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(macro.name)
+                                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
 
-                    if macro.hasPromptBeforeRun {
-                        Image(systemName: "text.cursor")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(LyreTheme.accent)
-                            .help("Asks for text before running")
+                                if isAppMatch {
+                                    Text("Active")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(LyreTheme.liveGreen)
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 1.5)
+                                        .background(
+                                            Capsule()
+                                                .fill(LyreTheme.liveGreen.opacity(colorScheme == .dark ? 0.16 : 0.11))
+                                        )
+                                }
+                            }
+
+                            Text(subtitle(for: macro, isAppMatch: isAppMatch))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 6)
+
+                        if macro.hasPromptBeforeRun {
+                            Image(systemName: "text.cursor")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(LyreTheme.accent)
+                                .help("Asks for text before running")
+                        }
+
+                        if let hk = macro.trigger.hotkey {
+                            LyreKeycap(HotkeyDisplay.string(for: hk))
+                        }
+
+                        if macro.execution.timingMode == .recorded {
+                            Text("Exact")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(LyreTheme.accent)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule()
+                                        .fill(LyreTheme.accent.opacity(colorScheme == .dark ? 0.14 : 0.10))
+                                )
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .noFocusRing()
+                .pointingHandCursor()
+            }
+
+            if isRenaming {
+                HStack(spacing: 4) {
+                    rowControlButton(
+                        symbol: "checkmark",
+                        size: 10.5,
+                        color: isRenameValid ? LyreTheme.accent : Color.secondary.opacity(0.4),
+                        enabled: isRenameValid,
+                        helpText: "Save name (↵)"
+                    ) {
+                        controller.commitRename()
                     }
 
-                    if let hk = macro.trigger.hotkey {
-                        LyreKeycap(HotkeyDisplay.string(for: hk))
+                    rowControlButton(
+                        symbol: "xmark",
+                        size: 10,
+                        color: Color.secondary,
+                        enabled: true,
+                        helpText: "Cancel rename (Esc)"
+                    ) {
+                        controller.cancelRename()
                     }
-
-                    if macro.execution.timingMode == .recorded {
-                        Text("Exact")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(LyreTheme.accent)
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 2)
+                }
+            } else {
+                Button {
+                    controller.triggerDelete(macroID: macro.id)
+                } label: {
+                    if isConfirmingDelete {
+                        HStack(spacing: 4) {
+                            Image(systemName: "trash.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("Delete?")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(LyreTheme.vermilion))
+                    } else {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isSelected ? .secondary : .tertiary)
+                            .frame(width: 24, height: 24)
                             .background(
-                                Capsule()
-                                    .fill(LyreTheme.accent.opacity(colorScheme == .dark ? 0.14 : 0.10))
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isSelected ? LyreTheme.surfaceElevated(for: colorScheme) : Color.clear)
                             )
+                            .contentShape(Rectangle())
                     }
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .noFocusRing()
+                .pointingHandCursor()
+                .help(isConfirmingDelete ? "Press again to delete" : "Delete move (press again to confirm)")
             }
-            .buttonStyle(.plain)
-            .noFocusRing()
-
-            Button {
-                controller.triggerDelete(macroID: macro.id)
-            } label: {
-                if isConfirmingDelete {
-                    HStack(spacing: 4) {
-                        Image(systemName: "trash.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text("Delete?")
-                            .font(.system(size: 10.5, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(LyreTheme.vermilion))
-                } else {
-                    Image(systemName: "trash")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(isSelected ? .secondary : .tertiary)
-                        .frame(width: 24, height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isSelected ? LyreTheme.surfaceElevated(for: colorScheme) : Color.clear)
-                        )
-                        .contentShape(Rectangle())
-                }
-            }
-            .buttonStyle(.plain)
-            .noFocusRing()
-            .help(isConfirmingDelete ? "Press again to delete" : "Delete move (press again to confirm)")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7.5)
@@ -538,8 +759,36 @@ private struct PaletteView: View {
                 )
         )
         .onHover { hovering in
-            if hovering { controller.selectedIndex = index }
+            if hovering, controller.renamingMacroID == nil {
+                controller.selectedIndex = index
+            }
         }
+    }
+
+    private func rowControlButton(
+        symbol: String,
+        size: CGFloat,
+        color: Color,
+        enabled: Bool,
+        helpText: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(color)
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(LyreTheme.surfaceElevated(for: colorScheme))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .noFocusRing()
+        .pointingHandCursor(enabled: enabled)
+        .help(helpText)
     }
 
     private func stepPreviewStrip(for macro: LyreMacro) -> some View {

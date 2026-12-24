@@ -6,7 +6,7 @@
 
 ## Status
 
-- **Stage:** Milestone 2b + Direction C Spatial Minimalism UI Refresh (`StudioWindow`, `NSGlassEffectView` borderless shadow panels, streamlined `NSMenu`, Palette 2-step delete — `26/26` tests passing, `Lyre.app` built & ad-hoc signed)
+- **Stage:** Milestone 2b + Direction C Spatial Minimalism UI Refresh (`StudioWindow`, `NSGlassEffectView` borderless shadow panels, streamlined `NSMenu`, Palette 2-step delete & `⌘R` inline rename, HUD Discard/Reset/Save + global `⌃⌥⌘.`, hidden scrollbars — `27/27` tests passing, `Lyre.app` built & ad-hoc signed)
 - **App Name:** **Lyre** *(working public name — see naming note in Risk Register below)*
 - **Target Audience:** Everyday Mac users eliminating repetitive tasks (zero-scripting, zero-jargon)
 - **Dev / Test Environment:** macOS 26.6.2 (`arm64`) — **Xcode 27.3**, **Swift 6.4.4**, SDK `MacOSX27.3.sdk`
@@ -22,7 +22,7 @@
 | 2026-12-21 | **Public v1 first, thorough testing cycle** | Ship a rock-solid, focused v1 and stress-test bugs before layering advanced features. |
 | 2026-12-21 | **App name set to `Lyre`** | Short 4-letter identifier replacing `Lyrebird` in application code. *(Open consideration: spoken homophone with "liar" and common dictionary term for domain/SEO prior to public distribution.)* |
 | 2026-12-21 | **Primary v1 workflows** | (1) Simple multi-click sequences (*click here → click here*), (2) Full cross-app / overlay flows (e.g., `⌘Space` → click Raycast search → type text → click result). |
-| 2026-12-21 | **Focused v1 scope (cut agreed)** | **In v1:** Tier 1 AX targeting + Tier 3 window-relative edge-anchored fallback, Smart Replay, single unified recorder, opt-in Silent Mode (background) with 1-click live test, Palette-first UX, Self-Heal re-target. **Deferred to v1.1+:** Tier 2 Vision/OCR template matching, Exact Replay (raw mouse trajectories). |
+| 2026-12-21 | **Focused v1 scope** | **In v1:** Tier 1 AX targeting + Tier 3 window-relative edge-anchored fallback, Smart Replay, single unified recorder, opt-in Silent Mode (background) with 1-click live test, Palette-first UX, Self-Heal re-target. **Deferred to v1.1+:** Tier 2 Vision/OCR template matching, Exact Replay (raw mouse trajectories). |
 | 2026-12-21 | **Brand Direction: Option B — "Living Mimic"** | Expressive minimal mascot in menu bar + warm, brief human copy + tactile UI + optional subtle sound ticks. Guardrail: sleek geometric craft, never cheesy/childish Clippy energy. |
 | 2026-12-21 | **Pre-flight overlay guard (no silent skip)** | If a macro starts by opening an overlay (e.g., Raycast via `⌘Space`) and it is **already open**, abort before firing and prompt the user (*"Raycast is already open — close it and try again"* + optional **Run Anyway**). Never silently skip into an unknown sub-screen. |
 | 2026-12-21 | **Clipboard-safe typing only (`unicodeEvents`)** | Never touch the user's clipboard for `textBlock` replay in v1. Emit paced Unicode events (~5–12ms/char); translate `Return`/`Tab` into real `keyCode` events. |
@@ -44,11 +44,11 @@ Architectural revisions established during engineering review:
 2. **Defer Tier 2 Vision/OCR & Exact Replay to v1.1+** to avoid Screen Recording prompts (and macOS periodic re-prompts), hover-state capture bugs, DPI/theme fragility, and bloated raw-path logs.
 3. **Never rely on `NSWorkspace.frontmostApplication` for event attribution** — floating non-activating `NSPanel` overlays like Raycast/Spotlight receive clicks and keys while the previous app stays "frontmost." Attribute via hit-tested PID and focused AX element PID.
 4. **Single `Esc` cannot stop recording** — users press `Esc` inside Raycast/Spotlight/dialogs. Use double-`Esc`, `⌃⌥⌘.`, or the HUD Stop button.
-5. **Fix TCC table assumptions** — verify exact Input Monitoring vs. Accessibility prompts on macOS 26.6.2 (and 14/15 semantics) via a tiny spike. Window titles use `kAXTitleAttribute` (zero Screen Recording needed).
+5. **Empirical TCC validation** — verified Accessibility vs. Input Monitoring behavior directly on macOS 26.6.2 (`.defaultTap` captures clicks and keys with Accessibility enabled and Input Monitoring omitted) rather than relying on static OS assumptions. Window titles use `kAXTitleAttribute` (zero Screen Recording needed).
 6. **Add mandatory `AXUIElementSetMessagingTimeout`** — synchronous AX IPC hangs on beachballing apps; never call AX on `@MainActor`.
 7. **Interrupt detection applies to Foreground only** — never pause Silent/Background runs when the user moves the mouse or types.
 8. **Hotkey conflict honesty** — macOS exposes no public API to inspect Raycast/Alfred/Discord global shortcuts; detect only Lyre macros, known macOS system shortcuts, and target-app menu shortcuts.
-9. **Kill engineering jargon in UI** — map Tier 1 → *Smart Lock*, Tier 3 → *Pinned Spot*, Background → *Silent Mode*, Checkpoint → *Pause for me*.
+9. **Plain-language UI terminology** — map Tier 1 → *Smart Lock*, Tier 3 → *Pinned Spot*, Background → *Silent Mode*, Checkpoint → *Pause for me*.
 10. **Add 1-click "Re-target this step" (Self-Heal)** + **Menu bar path capture** + **idempotent checkbox states** + **window-title safety guards** into Schema v1.
 
 ---
@@ -166,6 +166,7 @@ Architectural revisions established during engineering review:
   - **Focus-ring, cursor, & HUD clarity fixes:** Eliminated system accent focus borders via `LyreHostingView` (`focusRingType = .none`) + `.noFocusRing()`, added `CursorTrackingNSView` pointing-hand cursor handling on interactive controls, replaced generic SwiftUI pickers/buttons with `LyreDropdownPillLabel` / `LyreActionButtonStyle`, removed clock/bolt symbols and outer mascot `.watching` ring, tightened `OnboardingWindow` (`500×508`, no extra top gap/Ready pill), and dropped `GlassEffectContainer` + timer grip bars from `RecordingHUD` (isolating drop shadows behind `.hudWindow` blur with conditional Pause/Undo mounting).
   - **macOS 26 borderless panel outline fix:** Kept `NSGlassEffectView` (`cornerRadius`) inside `MaskedPanelContainerView` (`shadowInset = 32`) + even-odd `CAShapeLayer` `PanelShadowView` with `panel.hasShadow = false` across `PalettePanel`, `TextPromptPanel`, `OverlayAlertPanel`, and `SnagNoticePanel`, eliminating Tahoe's thin rectangular borderless window outline; kept keyable panels `canBecomeKey = true` without `canBecomeMain`.
   - **Streamlined Menu Bar, Palette Delete & Focused UI:** Removed Silent Mode UI rows/tags from `StudioWindow` and `PalettePanel` (retaining `LyreCore` support), streamlined `StatusItemController` into a lightweight `NSMenu` (moving per-action lists/management to Studio & Palette), and added two-step press-again-to-confirm move deletion (`⌘⌫` / row trash -> `Delete?` / `Confirm`) right inside `PalettePanel`.
+  - **Recording HUD Controls, Global `⌃⌥⌘.`, Inline Palette Rename & Hidden Scrollbars (`27/27` tests passing):** Added `[×]` Discard, `[↺]` Reset (`RecorderEngine.resetCapturedSteps()`), and `[✓]` Save controls to `RecordingHUD` and matching `NSMenu` items; registered global `⌃⌥⌘.` in `HotkeyManager` (unregistering Carbon hotkeys while suspended during recording, playback, and re-target); replaced Palette `⌘E` with inline `⌘R` move renaming (saving on `↵` with optimistic updates and `Esc` cancellation); fixed Studio move-name `Return` to commit, trim, and exit focus cleanly; and hid scrollbars across all windows and panels.
 
 ---
 
@@ -173,7 +174,7 @@ Architectural revisions established during engineering review:
 
 1. Live-test the refreshed M2b Studio & Spatial UI in `Lyre/build/Lyre.app`:
    - **Lyre Studio** (sidebar collapse/expand transition, search & filters, inline rename, `↑`/`↓`/drag reorder, delay edits, Lock-to-App, Window guard, shortcut recorder, `Dry Run`, `Duplicate`, 2-click `Delete`, `Play`).
-   - **App-Action Palette** (`520×392` borderless glass shadow with zero rectangular outline, app icons & `Active` badge, mini step preview strip, `⌘E` Edit, 2-step `⌘⌫` / trash Delete with `Esc` cancel, `Studio` & `Record` footer actions).
+   - **App-Action Palette** (`520×392` borderless glass shadow with zero rectangular outline, app icons & `Active` badge, mini step preview strip, `⌘R` inline rename saving on `↵`, 2-step `⌘⌫` / trash Delete with `Esc` cancel, `Studio` & `Record` footer actions).
    - **Ask before running** (`text.cursor` icon, prompt before Step 1, `↵` default, override without mutating default, empty skips typing, `Esc` cancels).
    - **1-click Re-target** (swallowed down/up, 2-piece capsule banner, `Esc` cancel).
    - **Dry Run** (disabled on Raycast/keyboard/menu moves; numbered beacons + curved Bezier trails on Discord/Zen/Finder + workspace warning).

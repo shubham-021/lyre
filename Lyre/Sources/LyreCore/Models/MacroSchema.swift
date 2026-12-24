@@ -4,6 +4,7 @@ import Foundation
 public enum LyreConstants {
     public static let syntheticEventTag: Int64 = 0x4C59_5245
     public static let currentSchemaVersion: Int = 1
+    public static let recordHotkey = HotkeyBinding(keyCode: 47, modifiers: [.control, .option, .command])
 
     public static let knownOverlayBundleIDs: Set<String> = [
         "com.raycast.macos",

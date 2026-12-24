@@ -511,4 +511,17 @@ final class LyreCoreTests: XCTestCase {
         XCTAssertTrue(onHUD.isOwnWindow)
         XCTAssertEqual(onHUD.window?.windowNumber, 102)
     }
+
+    func testReservedRecordHotkeyConflictsAndSuspendedToggle() {
+        let conflicts = HotkeyConflictChecker.conflicts(
+            for: LyreConstants.recordHotkey,
+            existingMacros: []
+        )
+        XCTAssertTrue(conflicts.contains { $0.source == .systemShortcut })
+
+        let manager = HotkeyManager()
+        manager.configure(macros: [], paletteHotkey: nil)
+        manager.setSuspended(true)
+        manager.setSuspended(false)
+    }
 }

@@ -18,7 +18,7 @@ final class RecordingHUDController {
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
 
             let panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 344, height: 64),
+                contentRect: NSRect(x: 0, y: 0, width: 392, height: 64),
                 styleMask: [.nonactivatingPanel, .borderless],
                 backing: .buffered,
                 defer: false
@@ -38,8 +38,8 @@ final class RecordingHUDController {
         guard let panel else { return }
         if let screen = NSScreen.main ?? NSScreen.screens.first {
             let visible = screen.visibleFrame
-            // Center the 3 resting capsules; hover controls reveal cleanly to the right.
-            let x = visible.midX - 108
+            // Center the resting capsules horizontally while reserving the trailing slot for hover controls.
+            let x = visible.midX - 149
             let y = visible.maxY - panel.frame.height - 8
             panel.setFrameOrigin(NSPoint(x: x, y: y))
         }
@@ -54,7 +54,9 @@ final class RecordingHUDController {
 private struct RecordingHUDView: View {
     @ObservedObject var model: LyreAppModel
     @State private var isHovering = false
-    @State private var hoveringStop = false
+    @State private var hoveringDiscard = false
+    @State private var hoveringReset = false
+    @State private var hoveringSave = false
     @State private var pulseDot = false
     @State private var now = Date()
 
@@ -80,23 +82,61 @@ private struct RecordingHUDView: View {
     var body: some View {
         HStack(spacing: 8) {
             Button {
-                model.stopRecording()
+                model.discardRecording()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(hoveringStop ? LyreTheme.vermilion : Color.primary)
+                    .foregroundStyle(hoveringDiscard ? LyreTheme.vermilion : Color.primary)
                     .frame(width: 42, height: 42)
                     .background {
                         GlassCapsuleBackground(
                             material: .hudWindow,
-                            rimColor: hoveringStop ? LyreTheme.vermilion.opacity(0.65) : nil
+                            rimColor: hoveringDiscard ? LyreTheme.vermilion.opacity(0.65) : nil
                         )
                     }
             }
             .buttonStyle(.plain)
             .noFocusRing()
-            .onHover { hoveringStop = $0 }
-            .help("Stop Recording (double-Esc or ⌃⌥⌘.)")
+            .onHover { hoveringDiscard = $0 }
+            .help("Discard Recording (close without saving)")
+
+            Button {
+                model.resetRecording()
+            } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(hoveringReset ? LyreTheme.amber : Color.primary)
+                    .frame(width: 42, height: 42)
+                    .background {
+                        GlassCapsuleBackground(
+                            material: .hudWindow,
+                            rimColor: hoveringReset ? LyreTheme.amber.opacity(0.65) : nil
+                        )
+                    }
+            }
+            .buttonStyle(.plain)
+            .noFocusRing()
+            .onHover { hoveringReset = $0 }
+            .help("Reset Recording (clear steps and start again)")
+
+            Button {
+                model.stopRecording()
+            } label: {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(hoveringSave ? LyreTheme.liveGreen : LyreTheme.liveGreen.opacity(0.92))
+                    .frame(width: 42, height: 42)
+                    .background {
+                        GlassCapsuleBackground(
+                            material: .hudWindow,
+                            rimColor: hoveringSave ? LyreTheme.liveGreen.opacity(0.65) : nil
+                        )
+                    }
+            }
+            .buttonStyle(.plain)
+            .noFocusRing()
+            .onHover { hoveringSave = $0 }
+            .help("Save Recording (double-Esc or ⌃⌥⌘.)")
 
             stepRingBadge
 
@@ -165,7 +205,7 @@ private struct RecordingHUDView: View {
             .frame(width: 74, height: 42, alignment: .leading)
         }
         .padding(.horizontal, 10)
-        .frame(width: 344, height: 64, alignment: .leading)
+        .frame(width: 392, height: 64, alignment: .leading)
         .focusEffectDisabled(true)
         .contentShape(Rectangle())
         .onHover { hovering in
@@ -189,9 +229,15 @@ private struct RecordingHUDView: View {
                 model.undoLastRecordedStep()
             }
             .disabled(model.liveRawCount == 0)
+            Button("Reset Recording") {
+                model.resetRecording()
+            }
             Divider()
-            Button("Stop Recording", role: .destructive) {
+            Button("Save Recording") {
                 model.stopRecording()
+            }
+            Button("Discard Recording", role: .destructive) {
+                model.discardRecording()
             }
         }
     }
