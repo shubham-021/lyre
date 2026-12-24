@@ -15,6 +15,7 @@ final class RippleOverlayState: ObservableObject {
 
 @MainActor
 final class RippleOverlayController {
+    var onWindowNumbersChanged: ((Set<Int>) -> Void)?
     private var windows: [ObjectIdentifier: (window: NSWindow, state: RippleOverlayState)] = [:]
 
     func showRipple(number: Int, label: String, atQuartzPoint quartzPoint: CGPoint) {
@@ -66,6 +67,8 @@ final class RippleOverlayController {
         win.contentView = hosting
         let created = (window: win, state: state)
         windows[key] = created
+        let numbers = Set(windows.values.map(\.window.windowNumber).filter { $0 > 0 })
+        onWindowNumbersChanged?(numbers)
         return created
     }
 }

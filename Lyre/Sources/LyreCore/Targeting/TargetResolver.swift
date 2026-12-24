@@ -90,27 +90,70 @@ public final class TargetResolver: Sendable {
         return true
     }
 
+    private static let ignoredCaptureBundleIDs: Set<String> = [
+        "com.apple.screencaptureui",
+        "com.apple.WindowManager",
+    ]
+
+    /// Evaluates the front-to-back window stack for record-time capture, ignoring click-through overlays
+    /// and unbundled chrome daemons while flagging our own interactive windows so AX never queries self.
+    public static func captureWindowHit(
+        in windows: [OnScreenWindowInfo],
+        at point: CGPoint,
+        ownPID: pid_t,
+        ignoredWindowNumbers: Set<Int> = [],
+        bundleIDLookup: (pid_t) -> String?
+    ) -> (isOwnWindow: Bool, window: OnScreenWindowInfo?) {
+        for win in windows where win.alpha > 0.05 && win.bounds.contains(point) {
+            if ignoredWindowNumbers.contains(win.windowNumber) { continue }
+            if win.ownerPID == ownPID {
+                return (true, win)
+            }
+            guard let bid = bundleIDLookup(win.ownerPID) else { continue }
+            if ignoredCaptureBundleIDs.contains(bid) { continue }
+            return (false, win)
+        }
+        return (false, nil)
+    }
+
     // MARK: - Capture (Record Time)
 
-    public func captureFingerprint(at screenPoint: CGPoint) -> TargetFingerprint? {
+    public func captureFingerprint(
+        at screenPoint: CGPoint,
+        ignoredWindowNumbers: Set<Int> = [],
+        shouldCancel: (() -> Bool)? = nil
+    ) -> TargetFingerprint? {
+        if shouldCancel?() == true { return nil }
+
+        let ownPID = getpid()
+        let windowHit = TargetResolver.captureWindowHit(
+            in: AXHelpers.onScreenWindows(),
+            at: screenPoint,
+            ownPID: ownPID,
+            ignoredWindowNumbers: ignoredWindowNumbers,
+            bundleIDLookup: { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+        )
+        // Skip before calling AXUIElementCopyElementAtPosition so stopping via the HUD never self-deadlocks.
+        if windowHit.isOwnWindow { return nil }
+        let topCGWin = windowHit.window
+
         let sys = AXUIElementCreateSystemWide()
         AXHelpers.setTimeout(sys, seconds: 0.5)
 
         var axHit: AXUIElement?
         var axErr = AXUIElementCopyElementAtPosition(sys, Float(screenPoint.x), Float(screenPoint.y), &axHit)
-
-        let topCGWin = AXHelpers.onScreenWindows().first { win in
-            win.alpha > 0.05 && win.bounds.contains(screenPoint)
-        }
+        if shouldCancel?() == true { return nil }
 
         var pid: pid_t = 0
         if axErr == .success, let axHit {
-            AXHelpers.setTimeout(axHit, seconds: 0.4)
             AXUIElementGetPid(axHit, &pid)
+            if pid == ownPID { return nil }
+            AXHelpers.setTimeout(axHit, seconds: 0.4)
         }
         if pid == 0, let topCGWin {
             pid = topCGWin.ownerPID
         }
+        if pid == ownPID { return nil }
         guard pid != 0, let app = NSRunningApplication(processIdentifier: pid),
               let bundleID = app.bundleIdentifier
         else { return nil }
@@ -132,10 +175,15 @@ public final class TargetResolver: Sendable {
                 AXHelpers.setEnhancedAXState(pid: pid, manual: true, enhanced: nil)
                 didWakeManual = true
                 for wait in [UInt32(80_000), UInt32(180_000)] {
+                    if shouldCancel?() == true { return nil }
                     usleep(wait)
+                    if shouldCancel?() == true { return nil }
                     var retryHit: AXUIElement?
                     let rErr = AXUIElementCopyElementAtPosition(sys, Float(screenPoint.x), Float(screenPoint.y), &retryHit)
                     if rErr == .success, let retryHit {
+                        var retryPID: pid_t = 0
+                        AXUIElementGetPid(retryHit, &retryPID)
+                        if retryPID == ownPID { return nil }
                         axHit = retryHit
                         axErr = rErr
                         let retryRole = AXHelpers.stringAttribute(retryHit, kAXRoleAttribute) ?? ""
@@ -147,14 +195,18 @@ public final class TargetResolver: Sendable {
             }
         }
 
+        if shouldCancel?() == true { return nil }
+
         // Electron hit-testing often stops at `AXRow`/`AXCell`/`AXGroup` even with manual AX awake;
         // drill down to the smallest interactive child whose bounds contain `screenPoint`.
         if let hit = axHit,
            let hitRole = AXHelpers.stringAttribute(hit, kAXRoleAttribute),
            (hitRole == "AXRow" || hitRole == "AXCell" || hitRole == "AXGroup"),
-           let drilled = deepestInteractiveChild(under: hit, containing: screenPoint) {
+           let drilled = deepestInteractiveChild(under: hit, containing: screenPoint, shouldCancel: shouldCancel) {
             axHit = drilled
         }
+
+        if shouldCancel?() == true { return nil }
 
         let appName = app.localizedName ?? bundleID
         let isOverlay = LyreConstants.knownOverlayBundleIDs.contains(bundleID)
@@ -218,7 +270,8 @@ public final class TargetResolver: Sendable {
         under root: AXUIElement,
         containing point: CGPoint,
         maxDepth: Int = 8,
-        maxNodes: Int = 120
+        maxNodes: Int = 120,
+        shouldCancel: (() -> Bool)? = nil
     ) -> AXUIElement? {
         var queue: [(AXUIElement, Int)] = [(root, 0)]
         var idx = 0
@@ -227,6 +280,7 @@ public final class TargetResolver: Sendable {
         var foundCandidates: [(isInteractive: Bool, isContainer: Bool, frame: CGRect)] = []
 
         while idx < queue.count && visited < maxNodes {
+            if shouldCancel?() == true { return nil }
             let (el, depth) = queue[idx]
             idx += 1
             visited += 1

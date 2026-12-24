@@ -10,6 +10,8 @@ final class LyreAppModel: ObservableObject {
     @Published var isRecording = false
     @Published var isRecordingPaused = false
     @Published var recordingStartedAt: Date?
+    @Published var recordingPausedAt: Date?
+    @Published var recordingAccumulatedPause: TimeInterval = 0
     @Published var isReplaying = false
     @Published var liveStepCount = 0
     @Published var liveRawCount = 0
@@ -31,16 +33,35 @@ final class LyreAppModel: ObservableObject {
     private let hotkeys = HotkeyManager()
     private var snagResetTask: Task<Void, Never>?
     private var rippleCounter = 0
+    private var lastLiveSequence: UInt64 = 0
+    private var rippleWindowNumbers: Set<Int> = []
+    private var dryRunWindowNumbers: Set<Int> = []
 
     lazy var hudController = RecordingHUDController(model: self)
-    lazy var rippleOverlay = RippleOverlayController()
+    lazy var rippleOverlay: RippleOverlayController = {
+        let controller = RippleOverlayController()
+        controller.onWindowNumbersChanged = { [weak self] numbers in
+            guard let self else { return }
+            self.rippleWindowNumbers = numbers
+            self.syncIgnoredWindowNumbers()
+        }
+        return controller
+    }()
     lazy var paletteController = PalettePanelController(model: self)
     lazy var onboardingController = OnboardingWindowController(model: self)
     lazy var stepEditorController = StepEditorWindowController(model: self)
     lazy var textPromptController = TextPromptPanelController(model: self)
     lazy var overlayAlertController = OverlayAlertPanelController(model: self)
     lazy var snagNoticeController = SnagNoticePanelController()
-    lazy var dryRunOverlay = DryRunOverlayController()
+    lazy var dryRunOverlay: DryRunOverlayController = {
+        let controller = DryRunOverlayController()
+        controller.onWindowNumbersChanged = { [weak self] numbers in
+            guard let self else { return }
+            self.dryRunWindowNumbers = numbers
+            self.syncIgnoredWindowNumbers()
+        }
+        return controller
+    }()
 
     var onDismissPopover: (() -> Void)?
 
@@ -73,15 +94,42 @@ final class LyreAppModel: ObservableObject {
         return axTrusted ? "Ready" : "Needs Access"
     }
 
+    private func syncIgnoredWindowNumbers() {
+        recorder.setIgnoredWindowNumbers(rippleWindowNumbers.union(dryRunWindowNumbers))
+    }
+
+    private func syncPauseClock(at now: Date = Date()) {
+        let shouldPause = isRecordingPaused || secureInputPaused
+        if shouldPause {
+            if recordingPausedAt == nil {
+                recordingPausedAt = now
+            }
+        } else if let pausedAt = recordingPausedAt {
+            recordingAccumulatedPause += max(0, now.timeIntervalSince(pausedAt))
+            recordingPausedAt = nil
+        }
+    }
+
+    func recordingElapsedSeconds(at now: Date) -> TimeInterval {
+        guard let start = recordingStartedAt else { return 0 }
+        let reference = recordingPausedAt ?? now
+        return max(0, reference.timeIntervalSince(start) - recordingAccumulatedPause)
+    }
+
     init() {
         recorder.onLiveEvent = { [weak self] info in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.isRecording else { return }
+                guard info.sequence == 0 || info.sequence >= self.lastLiveSequence else { return }
+                if info.sequence > 0 {
+                    self.lastLiveSequence = info.sequence
+                }
                 self.liveRawCount = info.rawCount
                 self.liveStepCount = info.stepCount
                 self.liveAppChain = info.appChain
                 self.secureInputPaused = info.isSecureInput
                 self.isRecordingPaused = info.isPaused
+                self.syncPauseClock()
                 if let pt = info.ripplePoint, let label = info.rippleLabel {
                     self.rippleCounter += 1
                     self.rippleOverlay.showRipple(number: self.rippleCounter, label: label, atQuartzPoint: pt)
@@ -304,8 +352,11 @@ final class LyreAppModel: ObservableObject {
         liveStepCount = 0
         liveAppChain = []
         rippleCounter = 0
+        lastLiveSequence = 0
         secureInputPaused = false
         isRecordingPaused = false
+        recordingPausedAt = nil
+        recordingAccumulatedPause = 0
         hotkeys.setSuspended(true)
 
         if recorder.start() {
@@ -325,6 +376,7 @@ final class LyreAppModel: ObservableObject {
         guard isRecording else { return }
         let next = !isRecordingPaused
         isRecordingPaused = next
+        syncPauseClock()
         recorder.setPaused(next)
     }
 
@@ -338,7 +390,10 @@ final class LyreAppModel: ObservableObject {
         let steps = recorder.stopAndBuildSteps(trimTrailingEscape: trimTrailingEscape)
         isRecording = false
         isRecordingPaused = false
+        secureInputPaused = false
         recordingStartedAt = nil
+        recordingPausedAt = nil
+        recordingAccumulatedPause = 0
         hudController.hide()
         hotkeys.setSuspended(false)
 

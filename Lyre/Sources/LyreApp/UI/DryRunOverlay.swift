@@ -20,6 +20,7 @@ final class DryRunDisplayState: ObservableObject {
 
 @MainActor
 final class DryRunOverlayController {
+    var onWindowNumbersChanged: ((Set<Int>) -> Void)?
     private var windows: [ObjectIdentifier: (window: NSWindow, state: DryRunDisplayState)] = [:]
     private var sequenceTask: Task<Void, Never>?
 
@@ -138,6 +139,8 @@ final class DryRunOverlayController {
         win.contentView = hosting
         let created = (window: win, state: state)
         windows[key] = created
+        let numbers = Set(windows.values.map(\.window.windowNumber).filter { $0 > 0 })
+        onWindowNumbersChanged?(numbers)
         return created
     }
 }

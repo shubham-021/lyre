@@ -474,4 +474,41 @@ final class LyreCoreTests: XCTestCase {
         XCTAssertTrue(LyreMacro(name: "Discord", steps: [appClick]).hasVisibleClickTargets)
         XCTAssertTrue(LyreMacro(name: "Mixed", steps: [shortcut, appClick]).hasVisibleClickTargets)
     }
+
+    func testCaptureWindowHitSkipsRipplesAndFlagsOwnHUD() {
+        let pt = CGPoint(x: 400, y: 200)
+        let ownPID: pid_t = 500
+        let ripple = OnScreenWindowInfo(ownerPID: ownPID, ownerName: "Lyre", windowNumber: 101, layer: 25, alpha: 1.0, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900))
+        let hud = OnScreenWindowInfo(ownerPID: ownPID, ownerName: "Lyre", windowNumber: 102, layer: 3, alpha: 1.0, bounds: CGRect(x: 300, y: 150, width: 320, height: 64))
+        let border = OnScreenWindowInfo(ownerPID: 600, ownerName: "Border", windowNumber: 103, layer: 20, alpha: 1.0, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900))
+        let appWin = OnScreenWindowInfo(ownerPID: 700, ownerName: "Notes", windowNumber: 104, layer: 0, alpha: 1.0, bounds: CGRect(x: 20, y: 40, width: 1200, height: 800))
+        let lookup: (pid_t) -> String? = { pid in
+            switch pid {
+            case 500: return "com.lyre.app"
+            case 600: return nil
+            case 700: return "com.apple.Notes"
+            default: return nil
+            }
+        }
+
+        let underRipple = TargetResolver.captureWindowHit(
+            in: [ripple, border, appWin],
+            at: pt,
+            ownPID: ownPID,
+            ignoredWindowNumbers: [101],
+            bundleIDLookup: lookup
+        )
+        XCTAssertFalse(underRipple.isOwnWindow)
+        XCTAssertEqual(underRipple.window?.windowNumber, 104)
+
+        let onHUD = TargetResolver.captureWindowHit(
+            in: [ripple, hud, border, appWin],
+            at: pt,
+            ownPID: ownPID,
+            ignoredWindowNumbers: [101],
+            bundleIDLookup: lookup
+        )
+        XCTAssertTrue(onHUD.isOwnWindow)
+        XCTAssertEqual(onHUD.window?.windowNumber, 102)
+    }
 }

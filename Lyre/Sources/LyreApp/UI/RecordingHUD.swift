@@ -61,8 +61,7 @@ private struct RecordingHUDView: View {
     private let timer = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
 
     private var elapsedLabel: String {
-        guard let start = model.recordingStartedAt else { return "0:00" }
-        let secs = max(0, Int(now.timeIntervalSince(start)))
+        let secs = Int(model.recordingElapsedSeconds(at: now))
         if secs < 60 {
             return String(format: "0:%02d", secs)
         }
