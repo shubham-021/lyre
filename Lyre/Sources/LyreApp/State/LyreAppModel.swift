@@ -9,6 +9,7 @@ final class LyreAppModel: ObservableObject {
     @Published var listenTrusted = false
     @Published var isRecording = false
     @Published var isRecordingPaused = false
+    @Published var recordingStartedAt: Date?
     @Published var isReplaying = false
     @Published var liveStepCount = 0
     @Published var liveRawCount = 0
@@ -35,6 +36,19 @@ final class LyreAppModel: ObservableObject {
     lazy var rippleOverlay = RippleOverlayController()
     lazy var paletteController = PalettePanelController(model: self)
     lazy var onboardingController = OnboardingWindowController(model: self)
+    lazy var stepEditorController = StepEditorWindowController(model: self)
+    lazy var textPromptController = TextPromptPanelController(model: self)
+    lazy var overlayAlertController = OverlayAlertPanelController(model: self)
+    lazy var snagNoticeController = SnagNoticePanelController()
+    lazy var dryRunOverlay = DryRunOverlayController()
+
+    var onDismissPopover: (() -> Void)?
+
+    @Published var retargetRevision = 0
+
+    func dismissPopover() {
+        onDismissPopover?()
+    }
 
     /// Mid-session Accessibility toggles flip `AXIsProcessTrusted` immediately while leaving
     /// `CGPreflightListenEventAccess` stale until the process relaunches.
@@ -163,6 +177,121 @@ final class LyreAppModel: ObservableObject {
         paletteController.toggle()
     }
 
+    func openStepEditor(macroID: UUID) {
+        paletteController.hide(restoreFocus: false)
+        stepEditorController.show(macroID: macroID)
+    }
+
+    func macroHotkeyConflicts(for candidate: HotkeyBinding, excluding macroID: UUID?, targetBundleID: String?) -> [HotkeyConflict] {
+        HotkeyConflictChecker.conflicts(
+            for: candidate,
+            excludingMacroID: macroID,
+            existingMacros: macros,
+            paletteHotkey: preferences.paletteHotkey,
+            targetAppBundleID: targetBundleID,
+            checkAppMenuBar: targetBundleID != nil
+        )
+    }
+
+    func saveMacro(_ macro: LyreMacro) {
+        if let idx = macros.firstIndex(where: { $0.id == macro.id }) {
+            macros[idx] = macro
+        }
+        reconfigureHotkeys()
+        Task {
+            do {
+                try await store.save(macro)
+            } catch {
+                setMessage(error.localizedDescription, isSnag: true)
+            }
+        }
+    }
+
+    func duplicateMacro(id: UUID, openInEditor: Bool = false) {
+        Task {
+            do {
+                let copy = try await store.duplicate(id: id)
+                let loaded = try await store.loadAll()
+                macros = loaded
+                reconfigureHotkeys()
+                setMessage("Duplicated \"\(copy.name)\".", isSnag: false)
+                if openInEditor {
+                    stepEditorController.show(macroID: copy.id)
+                }
+            } catch {
+                setMessage(error.localizedDescription, isSnag: true)
+            }
+        }
+    }
+
+    func startRetarget(macroID: UUID, stepID: UUID) {
+        refreshPermissionsOnly()
+        guard axTrusted && !needsRelaunchForInput else {
+            onboardingController.show()
+            return
+        }
+        hotkeys.setSuspended(true)
+        stepEditorController.showRetargetBanner { [weak self] in
+            self?.cancelRetarget(macroID: macroID)
+        }
+        let excluded = stepEditorController.retargetBannerQuartzFrame.map { [$0] } ?? []
+        let started = recorder.startSingleClickCapture(
+            excludedQuartzFrames: excluded,
+            onCaptured: { [weak self] newTarget in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.hotkeys.setSuspended(false)
+                    do {
+                        _ = try await self.store.retargetStep(macroID: macroID, stepID: stepID, newTarget: newTarget)
+                        let loaded = try await self.store.loadAll()
+                        self.macros = loaded
+                        self.retargetRevision += 1
+                        self.sounds.play(.captured, choice: self.preferences.soundChoice(for: .captured), enabled: self.preferences.soundsEnabled)
+                        self.setMessage("Updated step target.", isSnag: false)
+                    } catch {
+                        self.setMessage(error.localizedDescription, isSnag: true)
+                    }
+                    self.stepEditorController.hideRetargetBanner(reopenMacroID: macroID)
+                }
+            },
+            onCancel: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.cancelRetarget(macroID: macroID)
+                }
+            }
+        )
+        if !started {
+            hotkeys.setSuspended(false)
+            stepEditorController.hideRetargetBanner(reopenMacroID: macroID)
+            snagNoticeController.show(message: "Couldn't start target picker — check Accessibility.", severity: .vermilion)
+        }
+    }
+
+    func cancelRetarget(macroID: UUID) {
+        recorder.cancelCapture()
+        hotkeys.setSuspended(false)
+        stepEditorController.hideRetargetBanner(reopenMacroID: macroID)
+    }
+
+    func dryRun(_ macro: LyreMacro) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let targets = await self.playback.previewDryRun(macro)
+            self.dryRunOverlay.play(macroName: macro.name, targets: targets)
+        }
+    }
+
+    func runSilentProbe(_ macro: LyreMacro) async -> Result<Void, Error> {
+        hotkeys.setSuspended(true)
+        defer { hotkeys.setSuspended(false) }
+        do {
+            try await playback.run(macro, options: PlaybackOptions(forceSilentProbe: true))
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
     func startRecording() {
         refreshPermissionsOnly()
         if !axTrusted || needsRelaunchForInput {
@@ -181,8 +310,9 @@ final class LyreAppModel: ObservableObject {
 
         if recorder.start() {
             isRecording = true
+            recordingStartedAt = Date()
             hudController.show()
-            // Never call orderOut on NSApp.windows; it breaks SwiftUI MenuBarExtra popover state.
+            dismissPopover()
             NSApp.deactivate()
             setMessage("Watching… double-Esc, ⌃⌥⌘., or Stop.", isSnag: false)
         } else {
@@ -208,6 +338,7 @@ final class LyreAppModel: ObservableObject {
         let steps = recorder.stopAndBuildSteps(trimTrailingEscape: trimTrailingEscape)
         isRecording = false
         isRecordingPaused = false
+        recordingStartedAt = nil
         hudController.hide()
         hotkeys.setSuspended(false)
 
@@ -310,32 +441,86 @@ final class LyreAppModel: ObservableObject {
         }
     }
 
-    func play(_ macro: LyreMacro) {
+    func play(
+        _ macro: LyreMacro,
+        bypassPrompt: Bool = false,
+        allowAlreadyOpenOverlay: Bool = false,
+        textOverrides: [UUID: String] = [:],
+        targetPreviousApp: NSRunningApplication? = nil
+    ) {
+        let prevApp = targetPreviousApp ?? {
+            let fm = NSWorkspace.shared.frontmostApplication
+            return fm?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : fm
+        }()
+
+        // Prompt before Step 1 fires so opening overlays like Raycast isn't dismissed by focusing Lyre's box.
+        if !bypassPrompt && macro.hasPromptBeforeRun {
+            textPromptController.show(macro: macro, previousApp: prevApp)
+            return
+        }
+
         hotkeys.setSuspended(true)
         isReplaying = true
         setMessage("Replaying \(macro.name)…", isSnag: false)
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             defer {
-                isReplaying = false
-                hotkeys.setSuspended(false)
+                self.isReplaying = false
+                self.hotkeys.setSuspended(false)
             }
             do {
-                try await playback.run(macro)
-                try? await store.recordRunResult(id: macro.id, succeeded: true)
-                sounds.play(.done, choice: preferences.soundChoice(for: .done), enabled: preferences.soundsEnabled)
-                setMessage("Done.", isSnag: false)
+                let options = PlaybackOptions(
+                    allowAlreadyOpenOverlay: allowAlreadyOpenOverlay,
+                    textOverrides: textOverrides
+                )
+                try await self.playback.run(macro, options: options)
+                try? await self.store.recordRunResult(id: macro.id, succeeded: true)
+                if let loaded = try? await self.store.loadAll() { self.macros = loaded }
+                self.sounds.play(.done, choice: self.preferences.soundChoice(for: .done), enabled: self.preferences.soundsEnabled)
+                self.setMessage("Done.", isSnag: false)
             } catch let err as PlaybackError {
-                // Safety pauses aren't broken moves; avoid incrementing failureCount.
                 switch err {
-                case .overlayAlreadyOpen, .aborted:
-                    break
+                case .overlayAlreadyOpen(let appName, _):
+                    self.setMessage(err.localizedDescription, isSnag: true)
+                    self.overlayAlertController.show(
+                        macro: macro,
+                        appName: appName,
+                        textOverrides: textOverrides,
+                        previousApp: prevApp
+                    )
+                case .aborted(let reason):
+                    self.setMessage(err.localizedDescription, isSnag: true)
+                    let duration = (reason == .killSwitchDoubleEsc || reason == .killSwitchChord) ? 2.2 : 3.8
+                    self.snagNoticeController.show(
+                        message: err.localizedDescription,
+                        severity: .amber,
+                        durationSeconds: duration
+                    )
                 default:
-                    try? await store.recordRunResult(id: macro.id, succeeded: false)
+                    try? await self.store.recordRunResult(id: macro.id, succeeded: false)
+                    if let loaded = try? await self.store.loadAll() { self.macros = loaded }
+                    self.setMessage(err.localizedDescription, isSnag: true)
+                    self.snagNoticeController.show(
+                        message: err.localizedDescription,
+                        severity: .vermilion,
+                        actionLabel: "Edit",
+                        durationSeconds: 5.5
+                    ) { [weak self] in
+                        self?.openStepEditor(macroID: macro.id)
+                    }
                 }
-                setMessage(err.localizedDescription, isSnag: true)
             } catch {
-                try? await store.recordRunResult(id: macro.id, succeeded: false)
-                setMessage(error.localizedDescription, isSnag: true)
+                try? await self.store.recordRunResult(id: macro.id, succeeded: false)
+                if let loaded = try? await self.store.loadAll() { self.macros = loaded }
+                self.setMessage(error.localizedDescription, isSnag: true)
+                self.snagNoticeController.show(
+                    message: error.localizedDescription,
+                    severity: .vermilion,
+                    actionLabel: "Edit",
+                    durationSeconds: 5.5
+                ) { [weak self] in
+                    self?.openStepEditor(macroID: macro.id)
+                }
             }
         }
     }

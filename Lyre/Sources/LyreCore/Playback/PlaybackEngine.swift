@@ -34,20 +34,48 @@ public enum PlaybackError: Error, LocalizedError, Sendable {
     }
 }
 
+public struct DryRunTarget: Sendable, Identifiable {
+    public let id: UUID
+    public let stepIndex: Int
+    public let label: String
+    public let tier: String?
+    public let screenPoint: CGPoint?
+    public let errorMessage: String?
+
+    public init(
+        id: UUID,
+        stepIndex: Int,
+        label: String,
+        tier: String?,
+        screenPoint: CGPoint?,
+        errorMessage: String?
+    ) {
+        self.id = id
+        self.stepIndex = stepIndex
+        self.label = label
+        self.tier = tier
+        self.screenPoint = screenPoint
+        self.errorMessage = errorMessage
+    }
+}
+
 public struct PlaybackOptions: Sendable {
     public var allowAlreadyOpenOverlay: Bool
     public var forceSilentProbe: Bool
+    public var textOverrides: [UUID: String]
     public var onCheckpoint: (@Sendable (String) async -> Bool)?
     public var onStepStart: (@Sendable (Int, MacroStep) -> Void)?
 
     public init(
         allowAlreadyOpenOverlay: Bool = false,
         forceSilentProbe: Bool = false,
+        textOverrides: [UUID: String] = [:],
         onCheckpoint: (@Sendable (String) async -> Bool)? = nil,
         onStepStart: (@Sendable (Int, MacroStep) -> Void)? = nil
     ) {
         self.allowAlreadyOpenOverlay = allowAlreadyOpenOverlay
         self.forceSilentProbe = forceSilentProbe
+        self.textOverrides = textOverrides
         self.onCheckpoint = onCheckpoint
         self.onStepStart = onStepStart
     }
@@ -63,6 +91,91 @@ public actor PlaybackEngine {
     public func stopCurrentRun() {
         safety.ledger.flushSyntheticReleases()
         safety.stop()
+    }
+
+    public func previewDryRun(_ macro: LyreMacro) async -> [DryRunTarget] {
+        let screens = await MainActor.run { () -> [CGRect] in
+            guard let primaryMaxY = NSScreen.screens.first?.frame.maxY else { return [] }
+            return NSScreen.screens.map { s in
+                CGRect(x: s.frame.minX, y: primaryMaxY - s.frame.maxY, width: s.frame.width, height: s.frame.height)
+            }
+        }
+        let rule = macro.scope.windowRule
+        let resolver = self.resolver
+        return await Task.detached(priority: .userInitiated) {
+            var results: [DryRunTarget] = []
+            for (idx, step) in macro.steps.enumerated() {
+                switch step.kind {
+                case .click(let c):
+                    if c.target.isOverlay || c.target.menuPath != nil {
+                        continue
+                    }
+                    do {
+                        let resolved = try resolver.resolve(target: c.target, windowRule: rule, allowPinnedFallback: true)
+                        let tierLabel: String = {
+                            switch resolved.tier {
+                            case .menuBar: return "Menu"
+                            case .smartLockAX: return "Smart Lock"
+                            case .pinnedSpot: return "Pinned Spot"
+                            }
+                        }()
+                        if resolved.tier != .menuBar && !c.target.isOverlay && !screens.isEmpty && !TargetResolver.isWindowVisiblyPlaced(quartzFrame: resolved.windowFrame, quartzScreens: screens) {
+                            results.append(DryRunTarget(
+                                id: step.id,
+                                stepIndex: idx,
+                                label: step.userFriendlyLabel,
+                                tier: tierLabel,
+                                screenPoint: nil,
+                                errorMessage: "\(c.target.appName ?? "App") is on another workspace"
+                            ))
+                        } else {
+                            results.append(DryRunTarget(
+                                id: step.id,
+                                stepIndex: idx,
+                                label: c.target.displayLabel,
+                                tier: tierLabel,
+                                screenPoint: resolved.tier == .menuBar ? nil : resolved.screenPoint,
+                                errorMessage: nil
+                            ))
+                        }
+                    } catch {
+                        results.append(DryRunTarget(
+                            id: step.id,
+                            stepIndex: idx,
+                            label: step.userFriendlyLabel,
+                            tier: nil,
+                            screenPoint: nil,
+                            errorMessage: error.localizedDescription
+                        ))
+                    }
+                case .drag(let d):
+                    if let resolved = try? resolver.resolve(target: d.from, windowRule: rule, allowPinnedFallback: true) {
+                        results.append(DryRunTarget(
+                            id: step.id,
+                            stepIndex: idx,
+                            label: "Drag from \(d.from.displayLabel)",
+                            tier: resolved.tier == .smartLockAX ? "Smart Lock" : "Pinned Spot",
+                            screenPoint: resolved.screenPoint,
+                            errorMessage: nil
+                        ))
+                    } else {
+                        results.append(DryRunTarget(
+                            id: step.id,
+                            stepIndex: idx,
+                            label: step.userFriendlyLabel,
+                            tier: nil,
+                            screenPoint: nil,
+                            errorMessage: "Couldn't spot drag start"
+                        ))
+                    }
+                case .menuSelect:
+                    results.append(DryRunTarget(id: step.id, stepIndex: idx, label: step.userFriendlyLabel, tier: "Menu", screenPoint: nil, errorMessage: nil))
+                default:
+                    results.append(DryRunTarget(id: step.id, stepIndex: idx, label: step.userFriendlyLabel, tier: nil, screenPoint: nil, errorMessage: nil))
+                }
+            }
+            return results
+        }.value
     }
 
     public func run(_ macro: LyreMacro, options: PlaybackOptions = PlaybackOptions()) async throws {
@@ -111,7 +224,7 @@ public actor PlaybackEngine {
         }
 
         let eventSource = CGEventSource(stateID: .hidSystemState)
-        var lastClickContext: (bundleID: String, windowTitle: String?)?
+        var lastClickContext: (bundleID: String, windowTitle: String?, localPoint: CGPoint)?
         var previousStepWasClick = false
 
         for (idx, step) in macro.steps.enumerated() {
@@ -121,10 +234,12 @@ public actor PlaybackEngine {
             options.onStepStart?(idx, step)
 
             if idx > 0 {
+                let movedFar = Self.clickMovedSignificantly(from: lastClickContext, to: step)
                 let waitMs = Self.computedInterStepDelayMs(
                     step: step,
                     previousStepWasClick: previousStepWasClick,
-                    timingMode: macro.execution.timingMode
+                    timingMode: macro.execution.timingMode,
+                    previousClickMovedFar: movedFar
                 )
                 if waitMs > 0 {
                     try await interruptibleSleep(ms: waitMs)
@@ -176,7 +291,7 @@ public actor PlaybackEngine {
         isSilent: Bool,
         eventSource: CGEventSource?,
         options: PlaybackOptions,
-        lastClickContext: inout (bundleID: String, windowTitle: String?)?
+        lastClickContext: inout (bundleID: String, windowTitle: String?, localPoint: CGPoint)?
     ) async throws {
         switch step.kind {
         case .delay(let d):
@@ -249,12 +364,25 @@ public actor PlaybackEngine {
                 try await interruptibleSleep(ms: 120)
             }
 
+            // Raise and settle the target window BEFORE resolving coordinates so tiling managers
+            // (e.g. AeroSpace parking inactive windows off-screen) move it into place first.
+            if !isSilent && !c.target.isOverlay,
+               let app = AXHelpers.primaryRunningApp(bundleID: c.target.bundleID) {
+                let initialWin = AXHelpers.axWindows(for: app.processIdentifier).first
+                ensureWindowRaised(pid: app.processIdentifier, windowElement: initialWin)
+                try await waitForWindowVisibleOnScreen(pid: app.processIdentifier, timeoutMs: 650)
+            }
+
             let resolved = try await resolveWithRetry(
                 target: c.target,
                 windowRule: macro.scope.windowRule,
                 timeoutMs: step.timeoutMs
             )
-            lastClickContext = (c.target.bundleID, c.target.windowTitleAtRecord)
+            let localPt = CGPoint(
+                x: c.target.pinned.normalizedX * c.target.pinned.recordedWindowWidth,
+                y: c.target.pinned.normalizedY * c.target.pinned.recordedWindowHeight
+            )
+            lastClickContext = (c.target.bundleID, c.target.windowTitleAtRecord, localPt)
 
             if let el = resolved.element,
                let currentBool = AXHelpers.booleanValueAttribute(el) {
@@ -271,11 +399,12 @@ public actor PlaybackEngine {
                     throw PlaybackError.silentPressNotPossible(stepIndex: index, reason: "App rejected background press.")
                 }
             } else {
-                if !c.target.isOverlay {
-                    ensureWindowRaised(pid: resolved.pid, windowElement: resolved.windowElement)
-                }
                 _ = SafetyMonitor.waitForModifiersReleased(timeoutMs: 250)
-                try resolver.verifySafetyGate(expectedBundleID: c.target.bundleID, at: resolved.screenPoint)
+                try resolver.verifySafetyGate(
+                    expectedBundleID: c.target.bundleID,
+                    at: resolved.screenPoint,
+                    isOverlayTarget: c.target.isOverlay
+                )
                 postClick(
                     at: resolved.screenPoint,
                     button: c.button,
@@ -303,9 +432,11 @@ public actor PlaybackEngine {
             guard !isSilent else {
                 throw PlaybackError.silentPressNotPossible(stepIndex: index, reason: "Typing needs foreground focus.")
             }
+            let textToType = Self.resolvedText(for: step.id, defaultValue: t.value, overrides: options.textOverrides)
+            guard !textToType.isEmpty else { return }
             // Isolated `.privateState` prevents prior chord modifiers (e.g. Cmd+Space) from bleeding onto typed text.
             let unicodeSource = CGEventSource(stateID: .privateState)
-            for ch in t.value {
+            for ch in textToType {
                 if let reason = safety.currentAbortReason {
                     throw PlaybackError.aborted(reason)
                 }
@@ -358,10 +489,29 @@ public actor PlaybackEngine {
 
     // MARK: - Helpers
 
+    public static func resolvedText(for stepID: UUID, defaultValue: String, overrides: [UUID: String]) -> String {
+        overrides[stepID] ?? defaultValue
+    }
+
+    public static func clickMovedSignificantly(
+        from prev: (bundleID: String, windowTitle: String?, localPoint: CGPoint)?,
+        to step: MacroStep,
+        threshold: CGFloat = 30
+    ) -> Bool {
+        guard let prev, case .click(let c) = step.kind else { return false }
+        if prev.bundleID != c.target.bundleID { return true }
+        let next = CGPoint(
+            x: c.target.pinned.normalizedX * c.target.pinned.recordedWindowWidth,
+            y: c.target.pinned.normalizedY * c.target.pinned.recordedWindowHeight
+        )
+        return hypot(next.x - prev.localPoint.x, next.y - prev.localPoint.y) > threshold
+    }
+
     public static func computedInterStepDelayMs(
         step: MacroStep,
         previousStepWasClick: Bool,
-        timingMode: ExecutionConfig.TimingMode
+        timingMode: ExecutionConfig.TimingMode,
+        previousClickMovedFar: Bool = false
     ) -> Int {
         switch timingMode {
         case .recorded:
@@ -376,9 +526,39 @@ public actor PlaybackEngine {
                 }
             }()
             if let gap = step.recordedDelayMs {
-                return needsFocusSettle ? min(max(gap, 120), 600) : min(max(gap, 0), 250)
+                if needsFocusSettle { return min(max(gap, 120), 600) }
+                // Preserve brief popover-open waits when moving to a different button.
+                if previousStepWasClick && previousClickMovedFar && gap >= 500 {
+                    return min(gap, 1000)
+                }
+                return min(max(gap, 0), 250)
             }
             return needsFocusSettle ? 250 : 0
+        }
+    }
+
+    private func waitForWindowVisibleOnScreen(pid: pid_t, timeoutMs: Int) async throws {
+        let screens = await MainActor.run { () -> [CGRect] in
+            guard let primaryMaxY = NSScreen.screens.first?.frame.maxY else { return [] }
+            return NSScreen.screens.map { s in
+                CGRect(x: s.frame.minX, y: primaryMaxY - s.frame.maxY, width: s.frame.width, height: s.frame.height)
+            }
+        }
+        guard !screens.isEmpty else { return }
+
+        let deadline = CFAbsoluteTimeGetCurrent() + Double(max(timeoutMs, 100)) / 1000.0
+        var lastFrame: CGRect?
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            if let reason = safety.currentAbortReason { throw PlaybackError.aborted(reason) }
+            if let win = AXHelpers.axWindows(for: pid).first, let frame = AXHelpers.frame(win) {
+                let visible = TargetResolver.isWindowVisiblyPlaced(quartzFrame: frame, quartzScreens: screens)
+                let settled = lastFrame.map {
+                    abs($0.origin.x - frame.origin.x) < 2 && abs($0.origin.y - frame.origin.y) < 2
+                } ?? false
+                if visible && settled { return }
+                lastFrame = frame
+            }
+            try await interruptibleSleep(ms: 40)
         }
     }
 

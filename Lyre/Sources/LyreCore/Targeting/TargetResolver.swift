@@ -489,17 +489,93 @@ public final class TargetResolver: Sendable {
         throw TargetResolutionError.elementNotFound(target.displayLabel)
     }
 
-    /// Verifies that the top-most window at `screenPoint` belongs to `expectedBundleID`.
-    public func verifySafetyGate(expectedBundleID: String, at screenPoint: CGPoint) throws {
-        let windows = AXHelpers.onScreenWindows()
-        guard let topWin = windows.first(where: { $0.alpha > 0.05 && $0.bounds.contains(screenPoint) }) else {
-            throw TargetResolutionError.safetyGateMismatch(expectedBundleID: expectedBundleID, hitBundleID: nil)
+    public static let ignoredSafetyGateBundleIDs: Set<String> = [
+        "com.apple.screencaptureui",
+        "com.apple.controlcenter",
+        "com.apple.systemuiserver",
+        "com.apple.WindowManager",
+        "com.apple.notificationcenterui",
+    ]
+
+    public static func isWindowVisiblyPlaced(quartzFrame: CGRect, quartzScreens: [CGRect]) -> Bool {
+        guard quartzFrame.width > 10 && quartzFrame.height > 10 else { return false }
+        let area = quartzFrame.width * quartzFrame.height
+        for screen in quartzScreens {
+            let inter = quartzFrame.intersection(screen)
+            guard !inter.isNull && !inter.isEmpty else { continue }
+            let interArea = inter.width * inter.height
+            if interArea >= min(area * 0.25, 200 * 200) {
+                return true
+            }
         }
-        let hitApp = NSRunningApplication(processIdentifier: topWin.ownerPID)
-        guard hitApp?.bundleIdentifier == expectedBundleID else {
+        return false
+    }
+
+    /// Evaluates filtered front-to-back window stack at `point`, skipping click-through/system overlays.
+    /// Returns `nil` when clear (no real window blocks `expectedBundleID`), or the blocking owner name.
+    public static func blockingWindowOwner(
+        in windows: [OnScreenWindowInfo],
+        expectedBundleID: String,
+        at point: CGPoint,
+        ownPID: pid_t,
+        isOverlayTarget: Bool,
+        bundleIDLookup: (pid_t) -> String?
+    ) -> String? {
+        for win in windows where win.alpha > 0.05 && win.bounds.contains(point) {
+            if win.ownerPID == ownPID { continue }
+            let bid = bundleIDLookup(win.ownerPID)
+            if let bid, ignoredSafetyGateBundleIDs.contains(bid) { continue }
+            // Window-border / status-bar helper daemons (e.g. JankyBorders, sketchybar) expose no app bundleID.
+            if bid == nil { continue }
+            // When targeting a normal app window, ignore floating system chrome layers unless it's a known overlay.
+            if !isOverlayTarget && win.layer > 0 {
+                if let bid, !LyreConstants.knownOverlayBundleIDs.contains(bid) {
+                    continue
+                }
+            }
+            if bid == expectedBundleID { return nil }
+            let owner = NSRunningApplication(processIdentifier: win.ownerPID)?.localizedName ?? bid ?? win.ownerName
+            return owner
+        }
+        return nil
+    }
+
+    /// Verifies that the actual click target at `screenPoint` belongs to `expectedBundleID`.
+    public func verifySafetyGate(expectedBundleID: String, at screenPoint: CGPoint, isOverlayTarget: Bool = false) throws {
+        // AX hit-testing follows real event routing, naturally skipping click-through layers
+        // such as `com.apple.screencaptureui` and JankyBorders.
+        let sys = AXUIElementCreateSystemWide()
+        AXHelpers.setTimeout(sys, seconds: 0.3)
+        var hit: AXUIElement?
+        if AXUIElementCopyElementAtPosition(sys, Float(screenPoint.x), Float(screenPoint.y), &hit) == .success,
+           let hit {
+            var hitPID: pid_t = 0
+            if AXUIElementGetPid(hit, &hitPID) == .success, hitPID != 0,
+               let hitApp = NSRunningApplication(processIdentifier: hitPID),
+               let hitBID = hitApp.bundleIdentifier {
+                if hitBID == expectedBundleID { return }
+                if hitPID != getpid(),
+                   !TargetResolver.ignoredSafetyGateBundleIDs.contains(hitBID) {
+                    throw TargetResolutionError.safetyGateMismatch(
+                        expectedBundleID: expectedBundleID,
+                        hitBundleID: hitApp.localizedName ?? hitBID
+                    )
+                }
+            }
+        }
+
+        let windows = AXHelpers.onScreenWindows()
+        if let blocker = TargetResolver.blockingWindowOwner(
+            in: windows,
+            expectedBundleID: expectedBundleID,
+            at: screenPoint,
+            ownPID: getpid(),
+            isOverlayTarget: isOverlayTarget,
+            bundleIDLookup: { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+        ) {
             throw TargetResolutionError.safetyGateMismatch(
                 expectedBundleID: expectedBundleID,
-                hitBundleID: hitApp?.localizedName ?? hitApp?.bundleIdentifier
+                hitBundleID: blocker
             )
         }
     }

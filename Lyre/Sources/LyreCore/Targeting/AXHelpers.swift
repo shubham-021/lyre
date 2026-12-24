@@ -10,6 +10,15 @@ public struct OnScreenWindowInfo: Sendable, Equatable {
     public let layer: Int
     public let alpha: Double
     public let bounds: CGRect
+
+    public init(ownerPID: pid_t, ownerName: String, windowNumber: Int, layer: Int, alpha: Double, bounds: CGRect) {
+        self.ownerPID = ownerPID
+        self.ownerName = ownerName
+        self.windowNumber = windowNumber
+        self.layer = layer
+        self.alpha = alpha
+        self.bounds = bounds
+    }
 }
 
 public enum AXHelpers {

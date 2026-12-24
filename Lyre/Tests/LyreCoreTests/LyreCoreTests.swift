@@ -371,4 +371,107 @@ final class LyreCoreTests: XCTestCase {
         }
         XCTAssertFalse(RecorderEngine.replaceClickEntry(id: UUID(), with: drag, in: &entries))
     }
+
+    func testSafetyGateIgnoresScreenshotAndBordersButBlocksRealApps() {
+        let pt = CGPoint(x: 500, y: 500)
+        let screenRect = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let windows: [OnScreenWindowInfo] = [
+            OnScreenWindowInfo(ownerPID: 100, ownerName: "Screenshot", windowNumber: 1, layer: 24, alpha: 1.0, bounds: screenRect),
+            OnScreenWindowInfo(ownerPID: 101, ownerName: "borders", windowNumber: 2, layer: 0, alpha: 1.0, bounds: screenRect),
+            OnScreenWindowInfo(ownerPID: 102, ownerName: "Lyre", windowNumber: 3, layer: 3, alpha: 1.0, bounds: screenRect),
+            OnScreenWindowInfo(ownerPID: 103, ownerName: "Discord", windowNumber: 4, layer: 0, alpha: 1.0, bounds: screenRect),
+        ]
+        let lookup: (pid_t) -> String? = { pid in
+            switch pid {
+            case 100: return "com.apple.screencaptureui"
+            case 101: return nil
+            case 102: return "com.lyre.app"
+            case 103: return "com.hnc.Discord"
+            case 104: return "com.apple.finder"
+            default: return nil
+            }
+        }
+        XCTAssertNil(TargetResolver.blockingWindowOwner(in: windows, expectedBundleID: "com.hnc.Discord", at: pt, ownPID: 102, isOverlayTarget: false, bundleIDLookup: lookup))
+
+        var blocked = windows
+        blocked.insert(OnScreenWindowInfo(ownerPID: 104, ownerName: "Finder", windowNumber: 5, layer: 0, alpha: 1.0, bounds: screenRect), at: 1)
+        XCTAssertNotNil(TargetResolver.blockingWindowOwner(in: blocked, expectedBundleID: "com.hnc.Discord", at: pt, ownPID: 102, isOverlayTarget: false, bundleIDLookup: lookup))
+    }
+
+    func testWindowVisibilityCheckRejectsParkedOffScreenWindow() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let parked = CGRect(x: 1439, y: 890, width: 1200, height: 800)
+        let active = CGRect(x: 20, y: 40, width: 1200, height: 800)
+        XCTAssertFalse(TargetResolver.isWindowVisiblyPlaced(quartzFrame: parked, quartzScreens: [screen]))
+        XCTAssertTrue(TargetResolver.isWindowVisiblyPlaced(quartzFrame: active, quartzScreens: [screen]))
+    }
+
+    func testSmartTimingPreservesPopoverWaitWhenMovingToNewSpot() {
+        let tgt = TargetFingerprint(
+            bundleID: "com.hnc.Discord",
+            appName: "Discord",
+            pinned: PinnedSpot(anchorEdge: .bottomCenter, offsetX: 100, offsetY: -200, normalizedX: 0.56, normalizedY: 0.74, recordedWindowWidth: 1200, recordedWindowHeight: 800)
+        )
+        let popoverClick = MacroStep(kind: .click(ClickStep(target: tgt)), recordedDelayMs: 1300)
+        XCTAssertEqual(PlaybackEngine.computedInterStepDelayMs(step: popoverClick, previousStepWasClick: true, timingMode: .smart, previousClickMovedFar: true), 1000)
+        XCTAssertEqual(PlaybackEngine.computedInterStepDelayMs(step: popoverClick, previousStepWasClick: true, timingMode: .smart, previousClickMovedFar: false), 250)
+    }
+
+    func testTextBlockPromptBeforeRunBackwardsCompatAndOverrides() throws {
+        let legacyJSON = """
+        {"value":"notes","isSecret":false,"inputMethod":"unicodeEvents","charDelayMs":8}
+        """
+        let decoded = try JSONDecoder().decode(TextBlockStep.self, from: Data(legacyJSON.utf8))
+        XCTAssertFalse(decoded.promptBeforeRun)
+        XCTAssertEqual(decoded.value, "notes")
+
+        let step = MacroStep(kind: .textBlock(TextBlockStep(value: "movies", promptBeforeRun: true)))
+        let staticStep = MacroStep(kind: .textBlock(TextBlockStep(value: "fixed", promptBeforeRun: false)))
+        let macro = LyreMacro(name: "Search", steps: [staticStep, step])
+        XCTAssertTrue(macro.hasPromptBeforeRun)
+        XCTAssertEqual(macro.promptableTextSteps.count, 1)
+        XCTAssertEqual(macro.promptableTextSteps[0].index, 1)
+
+        XCTAssertEqual(PlaybackEngine.resolvedText(for: step.id, defaultValue: "movies", overrides: [:]), "movies")
+        XCTAssertEqual(PlaybackEngine.resolvedText(for: step.id, defaultValue: "movies", overrides: [step.id: "shows"]), "shows")
+        XCTAssertEqual(PlaybackEngine.resolvedText(for: step.id, defaultValue: "movies", overrides: [step.id: ""]), "")
+    }
+
+    func testMacroStoreDuplicateClearsHotkeyAndHealth() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("lyre-dup-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = MacroStore(baseDirectory: tmp)
+
+        let hk = HotkeyBinding(keyCode: 2, modifiers: [.option, .command])
+        let orig = LyreMacro(
+            name: "Search Movies",
+            trigger: MacroTrigger(hotkey: hk),
+            health: MacroHealth(lastRunAt: Date(), lastSucceededAt: Date(), failureCount: 3),
+            steps: [MacroStep(kind: .textBlock(TextBlockStep(value: "movies", promptBeforeRun: true)))]
+        )
+        try await store.save(orig)
+        let copy = try await store.duplicate(id: orig.id)
+
+        XCTAssertNotEqual(copy.id, orig.id)
+        XCTAssertEqual(copy.name, "Search Movies Copy")
+        XCTAssertNil(copy.trigger.hotkey)
+        XCTAssertEqual(copy.health.failureCount, 0)
+        XCTAssertNil(copy.health.lastRunAt)
+        XCTAssertEqual(copy.steps.count, 1)
+        XCTAssertTrue(copy.hasPromptBeforeRun)
+    }
+
+    func testHasVisibleClickTargetsExcludesOverlaysMenusAndKeyboardFlows() {
+        let spot = PinnedSpot(anchorEdge: .topLeft, offsetX: 10, offsetY: 10, normalizedX: 0.1, normalizedY: 0.1, recordedWindowWidth: 800, recordedWindowHeight: 600)
+        let overlayClick = MacroStep(kind: .click(ClickStep(target: TargetFingerprint(bundleID: "com.raycast.macos", appName: "Raycast", isOverlay: true, pinned: spot))))
+        let menuClick = MacroStep(kind: .click(ClickStep(target: TargetFingerprint(bundleID: "com.apple.finder", appName: "Finder", menuPath: ["File", "New Window"], pinned: spot))))
+        let shortcut = MacroStep(kind: .keyShortcut(KeyShortcutStep(keyCode: 49, modifiers: [.command], label: "⌘Space")))
+        let typing = MacroStep(kind: .textBlock(TextBlockStep(value: "calc")))
+        let appClick = MacroStep(kind: .click(ClickStep(target: TargetFingerprint(bundleID: "com.hnc.Discord", appName: "Discord", pinned: spot))))
+
+        XCTAssertFalse(LyreMacro(name: "Raycast", steps: [shortcut, overlayClick, typing]).hasVisibleClickTargets)
+        XCTAssertFalse(LyreMacro(name: "Menu", steps: [menuClick]).hasVisibleClickTargets)
+        XCTAssertTrue(LyreMacro(name: "Discord", steps: [appClick]).hasVisibleClickTargets)
+        XCTAssertTrue(LyreMacro(name: "Mixed", steps: [shortcut, appClick]).hasVisibleClickTargets)
+    }
 }

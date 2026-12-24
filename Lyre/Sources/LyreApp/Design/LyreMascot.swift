@@ -143,7 +143,7 @@ struct LyreMascotView: View {
             let baseRect = CGRect(x: ox + s * 0.34 + shakeX, y: oy + s * 0.72, width: s * 0.32, height: s * 0.14)
             let base = Path(roundedRect: baseRect, cornerRadius: s * 0.05)
 
-            let strokeColor: Color = state == .snag ? LyreTheme.vermilion : (state == .paused ? LyreTheme.amber : LyreTheme.accent)
+            let strokeColor: Color = state == .snag ? LyreTheme.vermilion : (state == .paused ? LyreTheme.amber : (state == .idle ? Color.primary.opacity(0.88) : LyreTheme.accent))
             let strokeWidth = max(1.4, s * 0.075)
             context.stroke(frame, with: .color(strokeColor), style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
             context.stroke(yoke, with: .color(strokeColor.opacity(0.95)), style: StrokeStyle(lineWidth: max(1.2, s * 0.06), lineCap: .round))
@@ -185,8 +185,8 @@ struct LyreMascotView: View {
                     width = max(1.0, s * 0.038)
                 case .idle:
                     line.addLine(to: CGPoint(x: x, y: yBot))
-                    color = idx == 1 ? LyreTheme.accent : LyreTheme.accent.opacity(0.65)
-                    width = max(1.0, s * (idx == 1 ? 0.044 : 0.036))
+                    color = idx == 1 ? LyreTheme.accent : Color.primary.opacity(0.62)
+                    width = max(1.0, s * (idx == 1 ? 0.046 : 0.036))
                 }
                 context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round))
             }

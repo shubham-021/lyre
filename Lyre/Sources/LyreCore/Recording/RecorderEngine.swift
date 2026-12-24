@@ -46,6 +46,15 @@ public final class RecorderEngine: @unchecked Sendable {
     /// Parameter is `true` when stopped via `double-Esc` so the leaked first `Esc` is trimmed.
     public var onStopShortcut: (@Sendable (Bool) -> Void)?
 
+    private enum CaptureMode {
+        case macro
+        case singleClick(
+            excludedQuartzFrames: [CGRect],
+            onCaptured: @Sendable (TargetFingerprint) -> Void,
+            onCancel: @Sendable () -> Void
+        )
+    }
+
     private let resolver = TargetResolver()
     private let coalescer = EventCoalescer()
     private let workerQueue = DispatchQueue(label: "com.lyre.recorder.ax-worker", qos: .userInteractive)
@@ -55,6 +64,7 @@ public final class RecorderEngine: @unchecked Sendable {
     private var runLoop: CFRunLoop?
     private var thread: Thread?
     private var state: RecorderState = .idle
+    private var captureMode: CaptureMode = .macro
     private var rawEntries: [(id: UUID, event: RecordedRawEvent)] = []
     private var activeDragStart: (clickID: UUID, point: CGPoint, time: TimeInterval, button: MouseButtonType, target: TargetFingerprint?)?
     private var lastEscTime: TimeInterval?
@@ -74,9 +84,40 @@ public final class RecorderEngine: @unchecked Sendable {
         rawEntries = []
         activeDragStart = nil
         lastEscTime = nil
+        captureMode = .macro
         state = .recording
         stateLock.unlock()
 
+        return startEventTap()
+    }
+
+    public func startSingleClickCapture(
+        excludedQuartzFrames: [CGRect] = [],
+        onCaptured: @escaping @Sendable (TargetFingerprint) -> Void,
+        onCancel: @escaping @Sendable () -> Void
+    ) -> Bool {
+        stopAndBuildSteps()
+
+        stateLock.lock()
+        rawEntries = []
+        activeDragStart = nil
+        lastEscTime = nil
+        captureMode = .singleClick(
+            excludedQuartzFrames: excludedQuartzFrames,
+            onCaptured: onCaptured,
+            onCancel: onCancel
+        )
+        state = .recording
+        stateLock.unlock()
+
+        return startEventTap()
+    }
+
+    public func cancelCapture() {
+        stopAndBuildSteps()
+    }
+
+    private func startEventTap() -> Bool {
         let ready = DispatchSemaphore(value: 0)
         final class StartBox: @unchecked Sendable { var ok = false }
         let okBox = StartBox()
@@ -169,6 +210,7 @@ public final class RecorderEngine: @unchecked Sendable {
         let activeTap = tap
         let rl = runLoop
         state = .idle
+        captureMode = .macro
         stateLock.unlock()
 
         // Disable tap before stopping its runloop so events aren't blocked during teardown.
@@ -231,8 +273,45 @@ public final class RecorderEngine: @unchecked Sendable {
             return Unmanaged.passUnretained(event)
         }
 
-        let current = currentState
+        stateLock.lock()
+        let current = state
+        let mode = captureMode
+        stateLock.unlock()
         guard current == .recording else { return Unmanaged.passUnretained(event) }
+
+        if case .singleClick(let excludedFrames, let onCaptured, let onCancel) = mode {
+            if type == .keyDown {
+                let kc = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+                if kc == 53 {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.stopAndBuildSteps()
+                        onCancel()
+                    }
+                    return nil
+                }
+            }
+            if type == .leftMouseDown || type == .leftMouseUp {
+                let point = event.location
+                if excludedFrames.contains(where: { $0.contains(point) }) {
+                    return Unmanaged.passUnretained(event)
+                }
+                if type == .leftMouseDown {
+                    // Swallow down/up so re-targeting never activates the control underneath.
+                    workerQueue.async { [weak self] in
+                        guard let self else { return }
+                        guard let target = self.resolver.captureFingerprint(at: point),
+                              target.bundleID != Bundle.main.bundleIdentifier
+                        else { return }
+                        DispatchQueue.main.async { [weak self] in
+                            self?.stopAndBuildSteps()
+                            onCaptured(target)
+                        }
+                    }
+                }
+                return nil
+            }
+            return Unmanaged.passUnretained(event)
+        }
 
         let now = CFAbsoluteTimeGetCurrent()
 

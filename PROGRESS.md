@@ -6,7 +6,7 @@
 
 ## Status
 
-- **Stage:** Milestone 2a built (native UI polish, inline naming, setup, HUD, ripples, Palette — awaiting live feel-test before M2b)
+- **Stage:** Milestone 2b + UI refresh built (native `NSMenu`, 3-piece detached HUD, warm amber/gold adaptive glass, pure AppKit entry point — `25/25` tests passing, ready for full live check)
 - **App Name:** **Lyre** *(working public name — see honest caveat below)*
 - **Target Audience:** Everyday Mac users eliminating repetitive tasks (zero-scripting, zero-jargon)
 - **Dev / Test Environment:** macOS 26.6.2 (`arm64`) — **Xcode 27.3**, **Swift 6.4.4**, SDK `MacOSX27.3.sdk`
@@ -27,8 +27,11 @@
 | 2026-12-21 | **Pre-flight overlay guard (no silent skip)** | If a macro starts by opening an overlay (e.g., Raycast via `⌘Space`) and it is **already open**, abort before firing and prompt the user (*"Raycast is already open — close it and try again"* + optional **Run Anyway**). Never silently skip into an unknown sub-screen. |
 | 2026-12-21 | **Clipboard-safe typing only (`unicodeEvents`)** | Never touch the user's clipboard for `textBlock` replay in v1. Emit paced Unicode events (~5–12ms/char); translate `Return`/`Tab` into real `keyCode` events. |
 | 2026-12-21 | **Trigger UX vs. recorded keys** | Keys recorded *inside* a macro accept anything with zero blocking. Lyre's own **Palette trigger** is picked during onboarding (no hardcoded conflicting default) with safe presets; warn on Lyre duplicates, known macOS system chords, and target-app menu shortcuts. Stop/Kill switch: `double-Esc`, `⌃⌥⌘.`, or HUD Stop button. |
-| 2026-12-21 | **Living Mimic concrete visual defaults** | Option B **geometric lyre-harp mark** (`18×18pt` monochrome template in menu bar, 3 pulsing strings in active states), native macOS translucency (`NSVisualEffectView`, `maskImage` on floating panels), flat hairline rows (no nested card soup), crisp `LyreKeycap` badges, restrained teal-emerald accent (amber = pause/password guard, vermilion = stop/snag). Optional sound cues **off by default** using built-in macOS `NSSound` or user-uploaded short clips (3 slots: `Captured`, `Finished`, `Snag / Stop`). |
+| 2026-12-21 | **Living Mimic concrete visual defaults** | Option B **geometric lyre-harp mark** (`18×18pt` monochrome template in menu bar, 3 pulsing strings in active states), adaptive dark graphite / frosted alabaster surfaces, warm **amber/gold** primary accent (replaced teal-emerald on 2026-12-24), status green (`Ready`/`Healthy`/`Allowed`), vermilion (`Stop`/`Snag`/`Delete`), crisp `LyreKeycap` badges. Optional sound cues **off by default** using built-in macOS `NSSound` or user-uploaded short clips (3 slots: `Captured`, `Finished`, `Snag / Stop`). |
 | 2026-12-21 | **1-permission TCC onboarding (macOS 26.6.2 verified)** | Grant **Accessibility** only (zero Input Monitoring prompt, zero Screen Recording prompt). Include a **1-click Relaunch Lyre** guard when `AXIsProcessTrusted() && !CGPreflightListenEventAccess()`. Re-check macOS 14/15 before public launch. |
+| 2026-12-24 | **"Ask before running" on typing steps** | Opt-in `promptBeforeRun` toggle per `textBlock` step. Prompts *before Step 1 fires* (so floating overlays aren't dismissed) with recorded defaults pre-filled and highlighted; overrides run in-memory without mutating saved defaults, empty clears skip typing. |
+| 2026-12-24 | **Skip launcher sub-page state detection in v1** | Decided not to auto-reset or detect Raycast sub-pages left open from earlier sessions (users can manage Raycast's *Pop to Root Search* preference directly). Avoids heuristic misfires in v1. |
+| 2026-12-24 | **Native `NSMenu` for menu bar dropdown** | Replaced custom `NSPanel` / `MenuBarExtra(.window)` popover with `NSStatusItem.menu` (`NSMenuDelegate`) so macOS pins an auto-hidden menu bar open until dismissed. Kept pure AppKit `@main enum LyreMain` (eliminates SwiftUI's phantom `900×450` `Settings` window). |
 | 2026-12-21 | **Repo layout & source of truth** | All work lives in this repo (`lyrebird/`). `lyrebird.md` remains untouched as the original draft; track progress and architecture in separate markdown files. |
 
 ---
@@ -134,10 +137,43 @@ Key corrections and upgrades identified during discussion:
 
 ---
 
-## Next Step — Test M2a, Then Build Milestone 2b
+- [x] **Safety Gate, Tiling-Manager & Popover-Delay Fixes (2026-12-24, verified live — 22/22 tests):**
+  - **System & click-through overlay hazard fixed:** Persistent invisible full-screen system capture layers (e.g., `com.apple.screencaptureui`) and bundleless window-border / status-bar helpers tripped naive `CGWindowList` safety checks on every click. `verifySafetyGate` now runs AX hit-testing first (following real OS event routing) and filters ignored system overlays, bundleless helpers, and non-known-overlay floating chrome while keeping real blocking app windows caught.
+  - **Off-screen parked window fix:** Tiling window managers park inactive workspace windows off-screen; `PlaybackEngine` now raises and waits for the target window to settle onto a visible display *before* resolving click coordinates and running the safety gate.
+  - **Smart Speed popover gap cap:** Preserves popover-open waits up to `1000ms` when moving >30pt to a new button after a >=500ms pause, keeping rapid same-spot taps capped at `250ms`.
 
-1. Test the rebuilt `Lyre/build/Lyre.app`: native popover + inline move naming, Setup window titlebar, rounded HUD/Palette masks, Palette shortcut & search, custom audio upload, fresh Discord soundboard 3-click replay, and hover-only warning dismissal.
-2. **Build Milestone 2b:** Step Editor Timeline (delete, reorder, per-step delay & timing mode, hotkey binding with conflict warnings, Lock-to-App toggle, Window Title Safety Guard), **1-click Re-target (Self-Heal)**, **Silent Mode live probe** (*"Did that work?"*), Dry-Run Ghost Choreography, and dedicated Pre-flight Overlay Alert panel.
+---
+
+- [x] **Milestone 2b Built — Step Editor, Ask Before Running, Self-Heal, Dry Run & Visible Alerts (24/24 tests passing):**
+  - **`LyreCore`:** Backwards-compatible `TextBlockStep.promptBeforeRun` (`default false`), `PlaybackOptions.textOverrides` (empty string skips typing cleanly), `MacroStore.duplicate(id:)` (clears hotkey + health), `RecorderEngine.startSingleClickCapture` (swallows down/up outside cancel banner for 1-click Re-target), and `PlaybackEngine.previewDryRun` (non-destructive resolution reporting workspace/overlay status).
+  - **`StepEditorWindow.swift`:** Standard titled resizable window with flat hairline dividers (no card soup): inline rename (debounced save), Lock-to-App toggle + missing-app policy, Window Title Safety Guard (`titleContains` + `strictGuard`), hotkey recorder with honest conflict checks, Smart/Recorded timing picker, **Silent Mode live probe** (*"Did that work without switching apps?"* verdict), step timeline (`↑`/`↓` reorder, delete, editable wait delay, `textBlock` default + **Ask before running** toggle, **1-click Re-target**), and footer (**Dry Run**, **Duplicate**, 2-click **Delete**, **Play**). Entry points wired in `PopoverView` and `PalettePanel` (`⌘E`).
+  - **`TextPromptPanel.swift`:** Masked floating panel shown **before Step 1 fires** whenever any typing step has `promptBeforeRun == true`; defaults pre-filled & selected, `↵` runs with in-memory overrides, `Esc` cancels cleanly, empty skips typing. Small `text.cursor` badge shown in Popover & Palette.
+  - **`OverlayAlertPanel.swift`:** Clean prompt when a launch overlay (e.g., Raycast) is already open (**Cancel** / **Run Anyway**).
+  - **`SnagNoticePanel.swift`:** Non-activating floating snag/pause notice shown after the popover closes so errors aren't silently hidden, with direct **Edit** button.
+  - **`DryRunOverlay.swift`:** Click-through numbered beacons (`① → ② → ③`) with connecting dashed trail and top banner showing target tiers/issues with zero real clicks or keys.
+
+---
+
+- [x] **M2b Polish, UI Refresh & Menu Bar Fixes (2026-12-24 — 25/25 tests passing):**
+  - **Dry Run gated to visual screen clicks (`hasVisibleClickTargets`):** Disabled on overlay-only, menu-only, and keyboard-only moves; `DryRunOverlay` sweeps actual click/drag targets instead of empty banners.
+  - **Adaptive machined-glass theme:** Removed teal-emerald; switched to dynamic warm **amber/gold** primary accent, status green (`liveGreen`), and vermilion (`vermilion`) with matte dark-graphite / frosted-alabaster tints, `lyreWell` containers, `1px` top-lit specular rims, and `GlassCapsuleBackground`.
+  - **Lean 3-piece detached Recording HUD:** Split single wide toolbar into 3 floating micro-capsules (`[×]` Stop, `[○ count]` animated ring badge, `[◷ timer |||]` elapsed timer + drag grip); hovering reveals Pause/Resume and Undo micro-circles without shifting resting geometry (also available via right-click and menu bar). Matching 2-piece capsule used for Re-target banner.
+  - **Phantom window fix:** Replaced SwiftUI `App` / `Settings { EmptyView() }` with pure AppKit `@main enum LyreMain`, eliminating the hidden `900×450` empty window spawned on activation.
+  - **Auto-hidden menu bar fix:** Tested a sculpted `NSPanel` + invisible `1×1` `alpha=0` `NSPopover` anchor — WindowServer still hid the auto-hidden menu bar on macOS 26.6.2 once focus moved off the bar. Switched `StatusItemController.swift` to a native `NSMenu` (`NSMenuDelegate`, app-grouped `sectionHeader`s, 1-click Play, `Manage Moves ▸` submenu for Edit/Timing/Duplicate/Delete/Clear All); removed `PopoverView.swift` and dead popover-shape helpers.
+
+---
+
+## Next Step — Full Live Verification & Pre-Release Prep
+
+1. Live-test M2b + UI refresh in `Lyre/build/Lyre.app`:
+   - **Ask before running** (`text.cursor` badge, prompt before Step 1, `↵` default, override without mutating default, empty skips typing, `Esc` cancels).
+   - **Step Editor** (rename, `↑`/`↓` reorder, delay edits, Lock-to-App, Window Title Guard, shortcut recorder, Duplicate, 2-click Delete).
+   - **1-click Re-target** (swallowed down/up, 2-piece banner, `Esc` cancel).
+   - **Dry Run** (disabled on Raycast/keyboard/menu moves; beacons on Discord/Zen/Finder + workspace warning).
+   - **Silent Mode live probe** + *"Did that work without switching apps?"* verdict.
+   - **Overlay Alert** (Raycast already open) and **Snag Notice** (with **Edit** action on failure).
+   - **3-piece HUD** (resting center alignment, hover Pause/Undo, Dark/Light contrast) and long-text typing speed (`100–500` chars).
+2. **Repo & Pre-public-launch checklist:** Commit sanitized changes, switch GitHub default branch to `main` (delete `origin/master`), verify `.defaultTap` without Input Monitoring on macOS 14/15, add app icon (`.icns`) + Launch at Login (`SMAppService`), adopt self-signed dev cert / Apple Developer ID + notarization + Sparkle, finalize READMEs, revisit `"Lyre"` homophone/domain, and consider optional v1.1 Screen Recording Visual Match.
 
 ---
 

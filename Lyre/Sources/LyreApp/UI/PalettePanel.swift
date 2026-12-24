@@ -29,7 +29,8 @@ final class PalettePanelController: ObservableObject {
 
     var filteredMacros: [LyreMacro] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let ranked = model.macros.sorted { lhs, rhs in
+        let visible = model.macros.filter { $0.trigger.showInPalette }
+        let ranked = visible.sorted { lhs, rhs in
             let lMatch = lhs.scope.lockedBundleID != nil && lhs.scope.lockedBundleID == activeAppBundleID
             let rMatch = rhs.scope.lockedBundleID != nil && rhs.scope.lockedBundleID == activeAppBundleID
             if lMatch != rMatch { return lMatch }
@@ -65,10 +66,10 @@ final class PalettePanelController: ObservableObject {
             let content = MaskedPanelFactory.makeContainer(
                 rootView: PaletteView(model: model, controller: self),
                 material: .popover,
-                cornerRadius: 12
+                cornerRadius: 18
             )
             let panel = KeyablePalettePanel(
-                contentRect: NSRect(x: 0, y: 0, width: 460, height: 320),
+                contentRect: NSRect(x: 0, y: 0, width: 472, height: 344),
                 styleMask: [.nonactivatingPanel, .borderless],
                 backing: .buffered,
                 defer: false
@@ -116,17 +117,34 @@ final class PalettePanelController: ObservableObject {
     func run(macro: LyreMacro) {
         let targetApp = previousApp
         hide(restoreFocus: false)
+        if macro.hasPromptBeforeRun {
+            model.play(macro, targetPreviousApp: targetApp)
+            return
+        }
         targetApp?.activate()
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(90))
-            self?.model.play(macro)
+            self?.model.play(macro, targetPreviousApp: targetApp)
         }
+    }
+
+    func editSelected() {
+        let list = filteredMacros
+        guard !list.isEmpty else { return }
+        let idx = min(max(selectedIndex, 0), list.count - 1)
+        let macroID = list[idx].id
+        hide(restoreFocus: false)
+        model.openStepEditor(macroID: macroID)
     }
 
     private func installKeyMonitor() {
         removeKeyMonitor()
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isVisible else { return event }
+            if event.keyCode == 14 && event.modifierFlags.contains(.command) {
+                self.editSelected()
+                return nil
+            }
             switch event.keyCode {
             case 53:
                 self.hide(restoreFocus: true)
@@ -224,6 +242,11 @@ private struct PaletteView: View {
                                             .lineLimit(1)
                                     }
                                     Spacer()
+                                    if macro.hasPromptBeforeRun {
+                                        Image(systemName: "text.cursor")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(LyreTheme.accent)
+                                    }
                                     if let hk = macro.trigger.hotkey {
                                         LyreKeycap(HotkeyDisplay.string(for: hk))
                                     }
@@ -235,7 +258,7 @@ private struct PaletteView: View {
                                 .padding(.vertical, 7)
                                 .background(
                                     isSelected ? LyreTheme.rowHoverFill(for: colorScheme) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 )
                                 .contentShape(Rectangle())
                             }
@@ -254,6 +277,7 @@ private struct PaletteView: View {
 
             HStack(spacing: 10) {
                 HStack(spacing: 4) { LyreKeycap("↵"); Text("Run") }
+                HStack(spacing: 4) { LyreKeycap("⌘E"); Text("Edit") }
                 HStack(spacing: 4) { LyreKeycap("↑↓"); Text("Move") }
                 HStack(spacing: 4) { LyreKeycap("Esc"); Text("Close") }
                 Spacer()
@@ -269,10 +293,13 @@ private struct PaletteView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
         }
-        .frame(width: 460, height: 320)
+        .padding(8)
+        .frame(width: 472, height: 344)
+        .background(LyreTheme.shellTint(for: colorScheme))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(LyreTheme.subtleBorder(for: colorScheme), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(LyreTheme.specularRim(for: colorScheme), lineWidth: 1)
+                .allowsHitTesting(false)
         }
         .onAppear {
             searchFocused = true

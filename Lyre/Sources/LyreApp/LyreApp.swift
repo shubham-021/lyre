@@ -1,20 +1,24 @@
 import AppKit
-import SwiftUI
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = LyreAppModel()
+    private var statusController: StatusItemController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        statusController = StatusItemController(model: model)
+    }
+}
 
 @main
-struct LyreApp: App {
-    @StateObject private var model = LyreAppModel()
-
-    init() {
-        NSApplication.shared.setActivationPolicy(.accessory)
-    }
-
-    var body: some Scene {
-        MenuBarExtra {
-            LyrePopoverView(model: model)
-        } label: {
-            Image(nsImage: LyreMenuBarIcon.image(for: model.mascotState))
-        }
-        .menuBarExtraStyle(.window)
+enum LyreMain {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
     }
 }

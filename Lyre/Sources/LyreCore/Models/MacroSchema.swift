@@ -34,6 +34,33 @@ public struct LyreMacro: Codable, Identifiable, Sendable, Equatable {
     public var createdAt: Date
     public var updatedAt: Date
 
+    public var promptableTextSteps: [(index: Int, step: MacroStep, text: TextBlockStep)] {
+        steps.enumerated().compactMap { idx, step in
+            guard case .textBlock(let t) = step.kind, t.promptBeforeRun else { return nil }
+            return (idx, step, t)
+        }
+    }
+
+    public var hasPromptBeforeRun: Bool {
+        steps.contains { step in
+            if case .textBlock(let t) = step.kind { return t.promptBeforeRun }
+            return false
+        }
+    }
+
+    public var hasVisibleClickTargets: Bool {
+        steps.contains { step in
+            switch step.kind {
+            case .click(let c):
+                return !c.target.isOverlay && c.target.menuPath == nil
+            case .drag(let d):
+                return !d.from.isOverlay
+            default:
+                return false
+            }
+        }
+    }
+
     public init(
         schemaVersion: Int = LyreConstants.currentSchemaVersion,
         id: UUID = UUID(),
@@ -431,19 +458,32 @@ public struct TextBlockStep: Codable, Sendable, Equatable {
     public var inputMethod: InputMethod
     public var charDelayMs: Int
     public var bundleID: String?
+    public var promptBeforeRun: Bool
 
     public init(
         value: String,
         isSecret: Bool = false,
         inputMethod: InputMethod = .unicodeEvents,
         charDelayMs: Int = LyreConstants.defaultCharDelayMs,
-        bundleID: String? = nil
+        bundleID: String? = nil,
+        promptBeforeRun: Bool = false
     ) {
         self.value = value
         self.isSecret = isSecret
         self.inputMethod = inputMethod
         self.charDelayMs = charDelayMs
         self.bundleID = bundleID
+        self.promptBeforeRun = promptBeforeRun
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        value = try c.decode(String.self, forKey: .value)
+        isSecret = try c.decode(Bool.self, forKey: .isSecret)
+        inputMethod = try c.decode(InputMethod.self, forKey: .inputMethod)
+        charDelayMs = try c.decode(Int.self, forKey: .charDelayMs)
+        bundleID = try c.decodeIfPresent(String.self, forKey: .bundleID)
+        promptBeforeRun = try c.decodeIfPresent(Bool.self, forKey: .promptBeforeRun) ?? false
     }
 }
 

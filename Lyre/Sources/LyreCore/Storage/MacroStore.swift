@@ -110,6 +110,21 @@ public actor MacroStore {
         try save(macro)
     }
 
+    public func duplicate(id: UUID) throws -> LyreMacro {
+        let original = try load(id: id)
+        let now = Date()
+        var copy = original
+        copy.id = UUID()
+        copy.name = "\(original.name) Copy"
+        // Clear hotkey on duplicate to avoid immediate collision with the original move.
+        copy.trigger.hotkey = nil
+        copy.health = MacroHealth()
+        copy.createdAt = now
+        copy.updatedAt = now
+        try save(copy)
+        return copy
+    }
+
     public func retargetStep(macroID: UUID, stepID: UUID, newTarget: TargetFingerprint) throws -> LyreMacro {
         var macro = try load(id: macroID)
         guard let idx = macro.steps.firstIndex(where: { $0.id == stepID }) else {

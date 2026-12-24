@@ -74,7 +74,7 @@ struct OnboardingView: View {
                 Spacer()
                 Text(model.statusLabel)
                     .font(.caption)
-                    .foregroundStyle(model.needsRelaunchForInput ? LyreTheme.amber : (model.axTrusted ? LyreTheme.accent : .secondary))
+                    .foregroundStyle(model.needsRelaunchForInput ? LyreTheme.amber : (model.axTrusted ? LyreTheme.liveGreen : .secondary))
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
@@ -147,7 +147,7 @@ struct OnboardingView: View {
                 Spacer()
                 Text(model.axTrusted ? "Allowed" : "Required")
                     .font(.caption)
-                    .foregroundStyle(model.axTrusted ? LyreTheme.accent : LyreTheme.amber)
+                    .foregroundStyle(model.axTrusted ? LyreTheme.liveGreen : LyreTheme.amber)
             }
             Text("Required to read controls and replay recorded clicks and typing.")
                 .font(.caption)
